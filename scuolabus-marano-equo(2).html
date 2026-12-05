@@ -1,0 +1,1290 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Scuolabus Marano Equo – Sistema Integrato</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+  <script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
+  <style>
+    /* Dimensionamento e stile della mappa Leaflet */
+    .map-box {
+      min-height: 360px;
+      height: 100%;
+      width: 100%;
+      border-radius: 0.75rem;
+      z-index: 1;
+    }
+
+    /* Adattamento contenitore lettore QR fotocamera */
+    #qr-reader video {
+      width: 100% !important;
+      border-radius: 0.75rem;
+      object-fit: cover;
+    }
+
+    #qr-reader__dashboard_section_csr button,
+    #qr-reader__dashboard_section_swaplink {
+      background-color: #f59e0b !important;
+      color: #0f172a !important;
+      border: none !important;
+      padding: 6px 12px !important;
+      border-radius: 0.5rem !important;
+      font-weight: 600 !important;
+      font-size: 0.75rem !important;
+      cursor: pointer;
+      margin-top: 6px;
+    }
+
+    /* Regole dedicate alla stampa delle tessere QR nell'Area Comune */
+    @media print {
+      body {
+        background: #ffffff !important;
+      }
+
+      header,
+      #comune-lock,
+      #comune-panel > div:not(:last-child),
+      #comune-panel > div:last-child > div:first-child button,
+      main > div:first-child {
+        display: none !important;
+      }
+
+      main {
+        max-width: 100% !important;
+        padding: 0 !important;
+        margin: 0 !important;
+      }
+
+      #view-comune,
+      #comune-panel {
+        display: block !important;
+      }
+
+      #print-area {
+        display: grid !important;
+        grid-template-columns: repeat(2, 1fr) !important;
+        gap: 16px !important;
+      }
+
+      .qr-card-item {
+        break-inside: avoid;
+        border: 1.5px solid #cbd5e1 !important;
+        box-shadow: none !important;
+      }
+    }
+  </style>
+</head>
+<body class="text-slate-800 antialiased min-h-screen flex flex-col bg-slate-50">
+
+  <!-- TOP NAVBAR -->
+  <header class="bg-slate-900 text-white shadow-md sticky top-0 z-50">
+    <div class="max-w-6xl mx-auto px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+      <div class="flex items-center gap-3">
+        <div class="bg-amber-400 text-slate-950 font-black px-3 py-1.5 rounded-xl text-lg tracking-tight shadow-sm">
+          🚌 BUS
+        </div>
+        <div>
+          <h1 class="font-bold text-base sm:text-lg leading-tight">Scuolabus Marano Equo</h1>
+          <p class="text-xs text-slate-400">Comune · Autista · Genitori</p>
+        </div>
+      </div>
+
+      <div class="flex items-center gap-3">
+        <div id="db-status" class="flex items-center gap-2 text-xs bg-slate-800 border border-slate-700 px-3 py-1.5 rounded-full">
+          <span id="db-dot" class="w-2.5 h-2.5 rounded-full bg-amber-400 animate-pulse"></span>
+          <span id="db-text">Connessione...</span>
+        </div>
+      </div>
+    </div>
+
+    <!-- ROLE SWITCHER -->
+    <nav class="bg-slate-800/90 border-t border-slate-700/80">
+      <div class="max-w-6xl mx-auto px-4 flex gap-1 sm:gap-2 overflow-x-auto py-2">
+        <button onclick="switchRole('genitori')" id="tab-genitori" class="role-tab px-4 py-2 rounded-lg text-sm font-semibold transition flex items-center gap-2 whitespace-nowrap bg-amber-400 text-slate-950">
+          👨‍👩‍👧 Area Genitori
+        </button>
+        <button onclick="switchRole('autista')" id="tab-autista" class="role-tab px-4 py-2 rounded-lg text-sm font-semibold transition flex items-center gap-2 whitespace-nowrap text-slate-300 hover:bg-slate-700">
+          🚍 Area Autista
+        </button>
+        <button onclick="switchRole('comune')" id="tab-comune" class="role-tab px-4 py-2 rounded-lg text-sm font-semibold transition flex items-center gap-2 whitespace-nowrap text-slate-300 hover:bg-slate-700">
+          🏛️ Area Comune
+        </button>
+      </div>
+    </nav>
+  </header>
+
+  <!-- MAIN CONTAINER -->
+  <main class="max-w-6xl w-full mx-auto px-4 py-6 flex-1">
+
+    <!-- GLOBAL BANNER CORSA ATTIVA -->
+    <div class="bg-white border border-slate-200 rounded-2xl p-4 mb-6 shadow-sm flex flex-wrap items-center justify-between gap-4">
+      <div class="flex items-center gap-3">
+        <span class="text-2xl" id="corsa-icon">🌅</span>
+        <div>
+          <div class="text-xs font-semibold uppercase tracking-wider text-slate-400">Corsa Attiva</div>
+          <div class="font-bold text-slate-900 text-base" id="corsa-label">Andata – Mattina</div>
+        </div>
+      </div>
+      <div class="flex items-center gap-4 text-sm">
+        <div class="bg-slate-100 px-3 py-1.5 rounded-xl">
+          <span class="text-slate-500">Alunni iscritti:</span>
+          <strong id="stat-tot" class="text-slate-900 ml-1">0</strong>
+        </div>
+        <div class="bg-emerald-50 text-emerald-800 px-3 py-1.5 rounded-xl border border-emerald-200">
+          <span>Registrati corsa:</span>
+          <strong id="stat-reg" class="ml-1">0</strong>
+        </div>
+      </div>
+    </div>
+
+    <!-- ==================== 1. AREA GENITORI ==================== -->
+    <section id="view-genitori" class="space-y-6">
+      <div class="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm">
+        <h2 class="text-lg font-bold text-slate-900 mb-1">Accesso Riservato Genitori</h2>
+        <p class="text-sm text-slate-500 mb-4">Inserisci il codice tessera (es. <code class="bg-slate-100 px-1.5 py-0.5 rounded font-mono text-xs">ME-001</code>) oppure seleziona il nominativo.</p>
+
+        <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <input type="text" id="parent-code-input" placeholder="Codice tessera (es. ME-001)" class="border border-slate-300 rounded-xl px-3.5 py-2.5 text-sm uppercase focus:outline-none focus:ring-2 focus:ring-amber-400" />
+          <select id="parent-select" onchange="selectStudentFromDropdown(this.value)" class="border border-slate-300 rounded-xl px-3.5 py-2.5 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-amber-400">
+            <option value="">-- Oppure scegli alunno --</option>
+          </select>
+          <button onclick="loginParent()" class="bg-slate-900 hover:bg-slate-800 text-white font-semibold rounded-xl px-4 py-2.5 text-sm transition">
+            Visualizza Stato & Mappa
+          </button>
+        </div>
+      </div>
+
+      <div id="parent-dashboard" class="hidden grid-cols-1 lg:grid-cols-3 gap-6">
+        <!-- Scheda Alunno -->
+        <div class="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm space-y-4">
+          <div class="flex items-start justify-between">
+            <div>
+              <span id="p-badge-code" class="text-xs font-mono font-bold bg-amber-100 text-amber-900 px-2.5 py-1 rounded-lg">ME-001</span>
+              <h3 id="p-name" class="text-xl font-bold text-slate-900 mt-2">Nome Alunno</h3>
+              <p id="p-school" class="text-sm text-slate-500">Scuola Primaria</p>
+            </div>
+          </div>
+
+          <div class="border-t border-slate-100 pt-3 space-y-2 text-sm">
+            <div class="flex justify-between">
+              <span class="text-slate-500">Fermata abituale:</span>
+              <span id="p-stop" class="font-semibold text-slate-800 text-right">-</span>
+            </div>
+            <div id="p-alt-stop-row" class="hidden justify-between bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-1.5">
+              <span class="text-amber-900 font-medium text-xs">⚠️ Discesa oggi:</span>
+              <span id="p-alt-stop-val" class="font-bold text-amber-950 text-xs text-right">-</span>
+            </div>
+            <div class="flex justify-between">
+              <span class="text-slate-500">Stato corsa attuale:</span>
+              <span id="p-status" class="font-bold text-amber-600">In attesa</span>
+            </div>
+            <div class="flex justify-between">
+              <span class="text-slate-500">Ultimo aggiornamento:</span>
+              <span id="p-time" class="text-slate-700">-</span>
+            </div>
+          </div>
+
+          <!-- CAMBIO FERMATA ECCEZIONALE -->
+          <div class="bg-amber-50/80 border border-amber-200 rounded-xl p-3.5 space-y-2.5">
+            <div class="flex items-center justify-between">
+              <span class="text-xs font-bold text-amber-950 uppercase tracking-wide">📍 Cambio Fermata Eccezionale</span>
+            </div>
+            <p class="text-xs text-amber-800">Solo per oggi e solo tra le fermate ufficiali del percorso dello scuolabus:</p>
+            <select id="p-alt-stop-select" class="w-full border border-amber-300 rounded-lg px-2.5 py-2 text-xs bg-white font-medium text-slate-800 focus:outline-none focus:ring-2 focus:ring-amber-400">
+            </select>
+            <input type="text" id="p-alt-note" placeholder="Nota per l'autista (es. Oggi scende dalla nonna)" class="w-full border border-amber-300 rounded-lg px-2.5 py-1.5 text-xs bg-white focus:outline-none focus:ring-2 focus:ring-amber-400" />
+            <div class="flex gap-2">
+              <button onclick="sendExceptionalStop()" class="flex-1 bg-amber-500 hover:bg-amber-600 text-slate-950 font-bold py-2 px-3 rounded-lg text-xs transition shadow-sm">
+                Invia all'Autista
+              </button>
+              <button id="btn-cancel-alt-stop" onclick="cancelExceptionalStop()" class="hidden bg-white hover:bg-rose-50 text-rose-700 border border-rose-200 font-semibold py-2 px-2.5 rounded-lg text-xs transition">
+                Annulla
+              </button>
+            </div>
+            <p id="p-alt-feedback" class="text-xs font-semibold text-emerald-700 hidden"></p>
+          </div>
+
+          <div class="bg-blue-50 border border-blue-200 rounded-xl p-3.5">
+            <div class="text-xs font-semibold text-blue-700 uppercase">Arrivo stimato alla fermata</div>
+            <div id="p-eta" class="text-lg font-extrabold text-blue-950 mt-0.5">In calcolo...</div>
+            <div id="p-dist" class="text-xs text-blue-700 mt-0.5">Posizione GPS live</div>
+          </div>
+
+          <div class="pt-2 flex flex-col items-center border-t border-slate-100">
+            <span class="text-xs text-slate-400 mb-2">QR Code personale alunno</span>
+            <div id="p-qrcode" class="p-2 bg-white border border-slate-200 rounded-xl flex items-center justify-center min-h-[126px] min-w-[126px]"></div>
+          </div>
+        </div>
+
+        <!-- Mappa Live -->
+        <div class="lg:col-span-2 bg-white rounded-2xl border border-slate-200 p-5 shadow-sm flex flex-col">
+          <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
+            <div>
+              <h3 class="font-bold text-slate-900">Posizione Scuolabus & Percorso Live</h3>
+              <p class="text-xs text-slate-500">Marano Equo (RM) · Aggiornamento in tempo reale</p>
+            </div>
+            <span id="bus-live-badge" class="text-xs font-semibold bg-slate-100 text-slate-600 px-3 py-1 rounded-full">
+              GPS in attesa
+            </span>
+          </div>
+          <div id="parent-map" class="map-box flex-1"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== 2. AREA AUTISTA ==================== -->
+    <section id="view-autista" class="hidden space-y-6">
+      <!-- Controlli GPS & Corsa -->
+      <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
+        <div class="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm space-y-4">
+          <div class="flex items-center justify-between">
+            <h2 class="text-lg font-bold text-slate-900">Trasmissione GPS Scuolabus</h2>
+            <span id="driver-gps-state" class="text-xs font-bold px-2.5 py-1 rounded-full bg-slate-100 text-slate-600">SPENTO</span>
+          </div>
+          <p class="text-sm text-slate-500">Attiva il GPS reale del telefono oppure avvia la simulazione lungo il percorso di Marano Equo per collaudare l'app.</p>
+          <div class="flex flex-wrap gap-2">
+            <button onclick="toggleRealGPS()" id="btn-real-gps" class="flex-1 bg-emerald-600 hover:bg-emerald-700 text-white font-semibold py-2.5 px-4 rounded-xl text-sm transition">
+              📍 Avvia GPS Reale
+            </button>
+            <button onclick="toggleSimGPS()" id="btn-sim-gps" class="flex-1 bg-amber-400 hover:bg-amber-500 text-slate-950 font-semibold py-2.5 px-4 rounded-xl text-sm transition">
+              🚌 Simula Percorso Bus
+            </button>
+          </div>
+          <div class="text-xs text-slate-500 bg-slate-50 p-3 rounded-xl font-mono" id="driver-coords">
+            Lat: 41.9942 · Lng: 13.0165 (Marano Equo)
+          </div>
+        </div>
+
+        <!-- Scanner QR Salita/Discesa -->
+        <div class="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm space-y-4">
+          <div class="flex items-center justify-between flex-wrap gap-2">
+            <h2 class="text-lg font-bold text-slate-900">Scansione QR Salita / Discesa</h2>
+            <div class="flex items-center gap-2">
+              <button onclick="document.getElementById('qr-file-input').click()" class="bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-semibold px-3 py-1.5 rounded-lg">
+                🖼️ Foto QR
+              </button>
+              <button onclick="toggleQRScanner()" id="btn-scanner" class="bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold px-3 py-1.5 rounded-lg">
+                📷 Apri Fotocamera
+              </button>
+            </div>
+            <input type="file" id="qr-file-input" accept="image/*" class="hidden" onchange="scanQRFromFile(event)" />
+          </div>
+          <div id="qr-reader" class="hidden rounded-xl overflow-hidden border border-slate-200 bg-slate-950"></div>
+          <div class="flex gap-2">
+            <input type="text" id="manual-qr-input" onkeydown="if(event.key==='Enter') processQRScan(this.value)" placeholder="Digita codice QR (es. ME-001)" class="flex-1 border border-slate-300 rounded-xl px-3 py-2 text-sm uppercase" />
+            <button onclick="processQRScan(document.getElementById('manual-qr-input').value)" class="bg-blue-600 hover:bg-blue-700 text-white font-semibold px-4 py-2 rounded-xl text-sm">
+              Timbra
+            </button>
+          </div>
+          <div class="flex flex-wrap items-center gap-1.5 text-[11px] text-slate-500">
+            <span>Test rapido QR:</span>
+            <button onclick="processQRScan('ME-001')" class="px-2 py-0.5 rounded bg-slate-100 hover:bg-slate-200 font-mono text-slate-700">ME-001</button>
+            <button onclick="processQRScan('ME-002')" class="px-2 py-0.5 rounded bg-slate-100 hover:bg-slate-200 font-mono text-slate-700">ME-002</button>
+            <button onclick="processQRScan('ME-003')" class="px-2 py-0.5 rounded bg-slate-100 hover:bg-slate-200 font-mono text-slate-700">ME-003</button>
+            <button onclick="processQRScan('ME-004')" class="px-2 py-0.5 rounded bg-slate-100 hover:bg-slate-200 font-mono text-slate-700">ME-004</button>
+          </div>
+          <p id="scan-feedback" class="text-xs font-medium text-slate-500">Pronto per la lettura delle tessere alunni.</p>
+        </div>
+      </div>
+
+      <!-- AVVISI CAMBIO FERMATA ECCEZIONALE DAI GENITORI -->
+      <div id="driver-alt-stops-box" class="hidden bg-amber-50 border-2 border-amber-400 rounded-2xl p-5 shadow-sm">
+        <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
+          <div class="flex items-center gap-2">
+            <span class="text-2xl">📢</span>
+            <div>
+              <h3 class="font-bold text-amber-950 text-base">Richieste Cambio Fermata Discesa (Oggi)</h3>
+              <p class="text-xs text-amber-800">Variazioni straordinarie comunicate dai genitori su fermate del percorso.</p>
+            </div>
+          </div>
+          <span id="alt-stops-count" class="bg-amber-500 text-slate-950 font-bold text-xs px-3 py-1 rounded-full">0 variazioni</span>
+        </div>
+        <div id="driver-alt-stops-list" class="grid grid-cols-1 md:grid-cols-2 gap-3"></div>
+      </div>
+
+      <!-- ALLERTA BAMBINI MANCANTI AL RITORNO -->
+      <div id="missing-box" class="bg-rose-50 border-2 border-rose-300 rounded-2xl p-5 shadow-sm">
+        <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
+          <div class="flex items-center gap-2">
+            <span class="text-2xl">⚠️</span>
+            <div>
+              <h3 class="font-bold text-rose-950 text-base">Controllo Bambini Mancanti (Corsa di Ritorno)</h3>
+              <p class="text-xs text-rose-700">Elenco automatico degli alunni previsti al ritorno non ancora timbrati a bordo.</p>
+            </div>
+          </div>
+          <span id="missing-count" class="bg-rose-600 text-white font-bold text-xs px-3 py-1 rounded-full">0 mancanti</span>
+        </div>
+        <div id="missing-list" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3"></div>
+      </div>
+
+      <!-- Lista Completa Appello Rapido -->
+      <div class="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm">
+        <h3 class="font-bold text-slate-900 mb-3">Appello & Timbratura Rapida</h3>
+        <div class="overflow-x-auto">
+          <table class="w-full text-left text-sm">
+            <thead class="bg-slate-50 text-slate-500 text-xs uppercase">
+              <tr>
+                <th class="py-2.5 px-3">Codice</th>
+                <th class="py-2.5 px-3">Alunno</th>
+                <th class="py-2.5 px-3">Fermata Discesa</th>
+                <th class="py-2.5 px-3">Stato Corsa</th>
+                <th class="py-2.5 px-3 text-right">Azioni Rapide</th>
+              </tr>
+            </thead>
+            <tbody id="driver-students-table" class="divide-y divide-slate-100"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== 3. AREA COMUNE ==================== -->
+    <section id="view-comune" class="hidden space-y-6">
+      <!-- Login Comune -->
+      <div id="comune-lock" class="bg-white rounded-2xl border border-slate-200 p-6 max-w-md mx-auto text-center shadow-sm space-y-4">
+        <div class="text-3xl">🏛️</div>
+        <h2 class="text-lg font-bold text-slate-900">Amministrazione Comune di Marano Equo</h2>
+        <p class="text-sm text-slate-500">Inserisci il PIN amministratore per gestire corse, fermate e archivio alunni (PIN demo: <strong>2025</strong>).</p>
+        <input type="password" id="comune-pin" placeholder="PIN Amministratore" class="w-full border border-slate-300 rounded-xl px-4 py-2.5 text-center text-lg tracking-widest" />
+        <button onclick="unlockComune()" class="w-full bg-slate-900 hover:bg-slate-800 text-white font-semibold py-2.5 rounded-xl text-sm">
+          Accedi al Pannello
+        </button>
+      </div>
+
+      <!-- Pannello Comune Sbloccato -->
+      <div id="comune-panel" class="hidden space-y-6">
+        <!-- Gestione Corse -->
+        <div class="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm flex flex-wrap items-center justify-between gap-4">
+          <div>
+            <h3 class="font-bold text-slate-900">Gestione Corsa Giornaliera</h3>
+            <p class="text-xs text-slate-500">Imposta la corsa attiva per autista e genitori oppure azzera presenze e variazioni.</p>
+          </div>
+          <div class="flex flex-wrap gap-2">
+            <button onclick="setCorsa('andata')" class="px-4 py-2 rounded-xl text-sm font-semibold bg-sky-100 text-sky-900 hover:bg-sky-200">
+              🌅 Imposta ANDATA
+            </button>
+            <button onclick="setCorsa('ritorno')" class="px-4 py-2 rounded-xl text-sm font-semibold bg-amber-100 text-amber-900 hover:bg-amber-200">
+              🌇 Imposta RITORNO
+            </button>
+            <button onclick="resetPresenze()" class="px-4 py-2 rounded-xl text-sm font-semibold bg-rose-100 text-rose-800 hover:bg-rose-200">
+              🔄 Azzera Timbrature & Variazioni
+            </button>
+          </div>
+        </div>
+
+        <!-- Riepilogo Variazioni Eccezionali per il Comune -->
+        <div id="comune-alt-stops-box" class="hidden bg-amber-50 border border-amber-200 rounded-2xl p-5 shadow-sm">
+          <h3 class="font-bold text-amber-950 text-sm mb-2">📋 Variazioni Fermata Eccezionali Attive Oggi</h3>
+          <div id="comune-alt-stops-list" class="space-y-2 text-xs"></div>
+        </div>
+
+        <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+          <!-- Nuovo Alunno -->
+          <div class="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm space-y-3">
+            <h3 class="font-bold text-slate-900">Aggiungi Alunno & Genera Tessera QR</h3>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <input type="text" id="new-st-name" placeholder="Nome e Cognome" class="border border-slate-300 rounded-xl px-3 py-2 text-sm" />
+              <input type="text" id="new-st-school" placeholder="Scuola (es. Primaria Marano)" class="border border-slate-300 rounded-xl px-3 py-2 text-sm" />
+              <select id="new-st-stop" class="border border-slate-300 rounded-xl px-3 py-2 text-sm bg-white"></select>
+              <input type="tel" id="new-st-phone" placeholder="Telefono Genitore" class="border border-slate-300 rounded-xl px-3 py-2 text-sm" />
+            </div>
+            <button onclick="addStudent()" class="w-full bg-slate-900 hover:bg-slate-800 text-white font-semibold py-2.5 rounded-xl text-sm">
+              + Registra Alunno in Archivio
+            </button>
+          </div>
+
+          <!-- Nuova Fermata -->
+          <div class="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm space-y-3">
+            <h3 class="font-bold text-slate-900">Aggiungi Fermata Scuolabus</h3>
+            <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <input type="text" id="new-stop-name" placeholder="Nome Fermata" class="sm:col-span-3 border border-slate-300 rounded-xl px-3 py-2 text-sm" />
+              <input type="number" step="0.0001" id="new-stop-lat" placeholder="Latitudine (es. 41.9950)" class="border border-slate-300 rounded-xl px-3 py-2 text-sm" />
+              <input type="number" step="0.0001" id="new-stop-lng" placeholder="Longitudine (es. 13.0170)" class="border border-slate-300 rounded-xl px-3 py-2 text-sm" />
+              <input type="time" id="new-stop-time" value="07:45" class="border border-slate-300 rounded-xl px-3 py-2 text-sm" />
+            </div>
+            <button onclick="addStop()" class="w-full bg-emerald-600 hover:bg-emerald-700 text-white font-semibold py-2.5 rounded-xl text-sm">
+              + Aggiungi Fermata al Percorso
+            </button>
+          </div>
+        </div>
+
+        <!-- Archivio Alunni & Stampa Tessere QR -->
+        <div class="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm">
+          <div class="flex items-center justify-between mb-4">
+            <h3 class="font-bold text-slate-900">Archivio Alunni & Tessere QR</h3>
+            <button onclick="window.print()" class="bg-slate-100 hover:bg-slate-200 text-slate-800 font-semibold px-3 py-1.5 rounded-lg text-xs">
+              🖨️ Stampa Tessere QR
+            </button>
+          </div>
+          <div id="print-area" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4"></div>
+        </div>
+      </div>
+    </section>
+
+  </main>
+
+  <script>
+    /* ==========================================================================
+       SCUOLABUS MARANO EQUO – LOGICA APPLICATIVA COMPLETA
+       ========================================================================== */
+
+    const STORAGE_KEY = 'scuolabus_marano_equo_v1';
+    const ADMIN_PIN = '2025';
+
+    // Dati iniziali di esempio per Marano Equo (RM)
+    const DEFAULT_STATE = {
+      corsa: 'andata', // 'andata' | 'ritorno'
+      bus: {
+        lat: 41.9942,
+        lng: 13.0165,
+        speed: 0,
+        active: false,
+        mode: 'off', // 'off' | 'real' | 'sim'
+        updatedAt: null
+      },
+      stops: [
+        { id: 'F1', name: 'Piazza Europa (Capolinea)', lat: 41.9935, lng: 13.0152, time: '07:30' },
+        { id: 'F2', name: 'Via Roma / Bivio Sorgenti', lat: 41.9948, lng: 13.0168, time: '07:36' },
+        { id: 'F3', name: 'Località Valle / Campo Sportivo', lat: 41.9964, lng: 13.0185, time: '07:42' },
+        { id: 'F4', name: 'Scuola Primaria & Infanzia Marano', lat: 41.9978, lng: 13.0198, time: '07:50' }
+      ],
+      students: [
+        {
+          code: 'ME-001',
+          name: 'Sofia Conti',
+          school: 'Scuola Primaria – Classe 3ª',
+          stopId: 'F1',
+          phone: '333 1234567',
+          status: 'attesa', // 'attesa' | 'a_bordo' | 'sceso'
+          lastUpdate: '-',
+          altStopId: '',
+          altNote: ''
+        },
+        {
+          code: 'ME-002',
+          name: 'Lorenzo Ferri',
+          school: 'Scuola Primaria – Classe 5ª',
+          stopId: 'F2',
+          phone: '338 7654321',
+          status: 'attesa',
+          lastUpdate: '-',
+          altStopId: '',
+          altNote: ''
+        },
+        {
+          code: 'ME-003',
+          name: 'Giulia Marini',
+          school: 'Scuola dell’Infanzia',
+          stopId: 'F3',
+          phone: '347 9876543',
+          status: 'attesa',
+          lastUpdate: '-',
+          altStopId: 'F1',
+          altNote: 'Oggi scende in Piazza Europa dalla nonna'
+        },
+        {
+          code: 'ME-004',
+          name: 'Matteo Proietti',
+          school: 'Scuola Primaria – Classe 2ª',
+          stopId: 'F2',
+          phone: '320 4567890',
+          status: 'attesa',
+          lastUpdate: '-',
+          altStopId: '',
+          altNote: ''
+        }
+      ]
+    };
+
+    let state = loadState();
+    let selectedStudentCode = null;
+    let parentMap = null;
+    let busMarker = null;
+    let routePolyline = null;
+    let stopMarkers = [];
+    let realWatchId = null;
+    let simIntervalId = null;
+    let simStep = 0;
+    let html5QrCode = null;
+    let scannerRunning = false;
+
+    /* -------------------- PERSISTENZA & SINCRONIZZAZIONE -------------------- */
+
+    function loadState() {
+      try {
+        const saved = localStorage.getItem(STORAGE_KEY);
+        if (saved) return JSON.parse(saved);
+      } catch (e) {
+        console.warn('Errore lettura localStorage:', e);
+      }
+      return JSON.parse(JSON.stringify(DEFAULT_STATE));
+    }
+
+    function saveState() {
+      try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+      } catch (e) {
+        console.error('Errore salvataggio localStorage:', e);
+      }
+      renderAll();
+    }
+
+    // Sincronizzazione live tra più schede del browser (es. Genitore + Autista)
+    window.addEventListener('storage', (e) => {
+      if (e.key === STORAGE_KEY && e.newValue) {
+        state = JSON.parse(e.newValue);
+        renderAll();
+      }
+    });
+
+    /* -------------------- INIZIALIZZAZIONE -------------------- */
+
+    document.addEventListener('DOMContentLoaded', () => {
+      setDbStatus(true);
+      renderAll();
+    });
+
+    function setDbStatus(online) {
+      const dot = document.getElementById('db-dot');
+      const text = document.getElementById('db-text');
+      if (online) {
+        dot.className = 'w-2.5 h-2.5 rounded-full bg-emerald-400';
+        text.textContent = 'Sistema Attivo · Sync Live';
+      } else {
+        dot.className = 'w-2.5 h-2.5 rounded-full bg-rose-500';
+        text.textContent = 'Offline';
+      }
+    }
+
+    /* -------------------- NAVIGAZIONE RUOLI -------------------- */
+
+    function switchRole(role) {
+      ['genitori', 'autista', 'comune'].forEach((r) => {
+        const view = document.getElementById(`view-${r}`);
+        const tab = document.getElementById(`tab-${r}`);
+        if (r === role) {
+          view.classList.remove('hidden');
+          tab.className = 'role-tab px-4 py-2 rounded-lg text-sm font-semibold transition flex items-center gap-2 whitespace-nowrap bg-amber-400 text-slate-950';
+        } else {
+          view.classList.add('hidden');
+          tab.className = 'role-tab px-4 py-2 rounded-lg text-sm font-semibold transition flex items-center gap-2 whitespace-nowrap text-slate-300 hover:bg-slate-700';
+        }
+      });
+
+      if (role === 'genitori' && parentMap) {
+        setTimeout(() => parentMap.invalidateSize(), 150);
+      }
+    }
+
+    /* -------------------- RENDERING GLOBALE -------------------- */
+
+    function renderAll() {
+      renderGlobalBanner();
+      populateSelects();
+      if (selectedStudentCode) {
+        renderParentDashboard();
+      }
+      renderDriverView();
+      renderComuneView();
+    }
+
+    function renderGlobalBanner() {
+      const icon = document.getElementById('corsa-icon');
+      const label = document.getElementById('corsa-label');
+      const statTot = document.getElementById('stat-tot');
+      const statReg = document.getElementById('stat-reg');
+
+      if (state.corsa === 'andata') {
+        icon.textContent = '🌅';
+        label.textContent = 'Andata – Mattina (Casa → Scuola)';
+      } else {
+        icon.textContent = '🌇';
+        label.textContent = 'Ritorno – Pomeriggio (Scuola → Casa)';
+      }
+
+      statTot.textContent = state.students.length;
+      const registered = state.students.filter((s) => s.status !== 'attesa').length;
+      statReg.textContent = registered;
+    }
+
+    function populateSelects() {
+      const parentSelect = document.getElementById('parent-select');
+      const currentParentVal = parentSelect.value;
+      parentSelect.innerHTML = '<option value="">-- Oppure scegli alunno --</option>';
+      state.students.forEach((st) => {
+        const opt = document.createElement('option');
+        opt.value = st.code;
+        opt.textContent = `${st.code} – ${st.name}`;
+        parentSelect.appendChild(opt);
+      });
+      if (currentParentVal) parentSelect.value = currentParentVal;
+
+      const newStStop = document.getElementById('new-st-stop');
+      if (newStStop) {
+        newStStop.innerHTML = '';
+        state.stops.forEach((stop) => {
+          const opt = document.createElement('option');
+          opt.value = stop.id;
+          opt.textContent = `${stop.name} (${stop.time})`;
+          newStStop.appendChild(opt);
+        });
+      }
+    }
+
+    /* -------------------- 1. AREA GENITORI -------------------- */
+
+    function selectStudentFromDropdown(code) {
+      if (!code) return;
+      document.getElementById('parent-code-input').value = code;
+      loginParent();
+    }
+
+    function loginParent() {
+      const raw = document.getElementById('parent-code-input').value.trim().toUpperCase();
+      const student = state.students.find((s) => s.code === raw);
+
+      if (!student) {
+        alert('Codice tessera non trovato. Prova con ME-001, ME-002, ME-003 o ME-004.');
+        return;
+      }
+
+      selectedStudentCode = student.code;
+      document.getElementById('parent-select').value = student.code;
+
+      const dash = document.getElementById('parent-dashboard');
+      dash.classList.remove('hidden');
+      dash.classList.add('grid');
+
+      initParentMap();
+      renderParentDashboard();
+    }
+
+    function renderParentDashboard() {
+      const st = state.students.find((s) => s.code === selectedStudentCode);
+      if (!st) return;
+
+      const homeStop = getStopById(st.stopId);
+      const effectiveStop = st.altStopId ? getStopById(st.altStopId) : homeStop;
+
+      document.getElementById('p-badge-code').textContent = st.code;
+      document.getElementById('p-name').textContent = st.name;
+      document.getElementById('p-school').textContent = st.school;
+      document.getElementById('p-stop').textContent = homeStop ? `${homeStop.name} (${homeStop.time})` : '-';
+      document.getElementById('p-time').textContent = st.lastUpdate || '-';
+
+      const statusEl = document.getElementById('p-status');
+      if (st.status === 'a_bordo') {
+        statusEl.textContent = '🚌 A bordo dello scuolabus';
+        statusEl.className = 'font-bold text-emerald-600';
+      } else if (st.status === 'sceso') {
+        statusEl.textContent = '✅ Sceso alla fermata / Scuola';
+        statusEl.className = 'font-bold text-blue-600';
+      } else {
+        statusEl.textContent = '⏳ In attesa di salita';
+        statusEl.className = 'font-bold text-amber-600';
+      }
+
+      const altRow = document.getElementById('p-alt-stop-row');
+      const altVal = document.getElementById('p-alt-stop-val');
+      const cancelBtn = document.getElementById('btn-cancel-alt-stop');
+
+      if (st.altStopId && effectiveStop) {
+        altRow.classList.remove('hidden');
+        altRow.classList.add('flex');
+        altVal.textContent = effectiveStop.name;
+        cancelBtn.classList.remove('hidden');
+      } else {
+        altRow.classList.add('hidden');
+        altRow.classList.remove('flex');
+        cancelBtn.classList.add('hidden');
+      }
+
+      const altSelect = document.getElementById('p-alt-stop-select');
+      altSelect.innerHTML = '<option value="">-- Seleziona fermata alternativa --</option>';
+      state.stops.forEach((stop) => {
+        if (stop.id !== st.stopId) {
+          const opt = document.createElement('option');
+          opt.value = stop.id;
+          opt.textContent = `${stop.name} (${stop.time})`;
+          if (st.altStopId === stop.id) opt.selected = true;
+          altSelect.appendChild(opt);
+        }
+      });
+      document.getElementById('p-alt-note').value = st.altNote || '';
+
+      const qrContainer = document.getElementById('p-qrcode');
+      qrContainer.innerHTML = '';
+      new QRCode(qrContainer, {
+        text: st.code,
+        width: 110,
+        height: 110,
+        colorDark: '#0f172a',
+        colorLight: '#ffffff'
+      });
+
+      updateETAAndMap(effectiveStop);
+    }
+
+    function sendExceptionalStop() {
+      const st = state.students.find((s) => s.code === selectedStudentCode);
+      if (!st) return;
+
+      const altStopId = document.getElementById('p-alt-stop-select').value;
+      const altNote = document.getElementById('p-alt-note').value.trim();
+
+      if (!altStopId) {
+        alert('Seleziona una fermata alternativa dall’elenco.');
+        return;
+      }
+
+      st.altStopId = altStopId;
+      st.altNote = altNote || 'Richiesta cambio fermata per oggi';
+      saveState();
+
+      const fb = document.getElementById('p-alt-feedback');
+      fb.textContent = '✓ Variazione inviata in tempo reale all’autista!';
+      fb.classList.remove('hidden');
+      setTimeout(() => fb.classList.add('hidden'), 4000);
+    }
+
+    function cancelExceptionalStop() {
+      const st = state.students.find((s) => s.code === selectedStudentCode);
+      if (!st) return;
+
+      st.altStopId = '';
+      st.altNote = '';
+      saveState();
+    }
+
+    function initParentMap() {
+      if (parentMap) {
+        setTimeout(() => parentMap.invalidateSize(), 150);
+        return;
+      }
+
+      parentMap = L.map('parent-map').setView([state.bus.lat, state.bus.lng], 15);
+      L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+        attribution: '&copy; OpenStreetMap'
+      }).addTo(parentMap);
+
+      const busIcon = L.divIcon({
+        html: '<div style="background:#f59e0b;border:2px solid #0f172a;border-radius:999px;width:32px;height:32px;display:flex;align-items:center;justify-content:center;font-size:16px;box-shadow:0 2px 6px rgba(0,0,0,0.3);">🚌</div>',
+        className: '',
+        iconSize: [32, 32],
+        iconAnchor: [16, 16]
+      });
+
+      busMarker = L.marker([state.bus.lat, state.bus.lng], { icon: busIcon })
+        .addTo(parentMap)
+        .bindPopup('<strong>Scuolabus Marano Equo</strong>');
+
+      setTimeout(() => parentMap.invalidateSize(), 200);
+    }
+
+    function updateETAAndMap(targetStop) {
+      const etaEl = document.getElementById('p-eta');
+      const distEl = document.getElementById('p-dist');
+      const liveBadge = document.getElementById('bus-live-badge');
+
+      if (state.bus.active) {
+        liveBadge.textContent = state.bus.mode === 'sim' ? '🟢 GPS Simulato Attivo' : '🟢 GPS Live Attivo';
+        liveBadge.className = 'text-xs font-semibold bg-emerald-100 text-emerald-800 px-3 py-1 rounded-full';
+      } else {
+        liveBadge.textContent = 'GPS in attesa';
+        liveBadge.className = 'text-xs font-semibold bg-slate-100 text-slate-600 px-3 py-1 rounded-full';
+      }
+
+      if (targetStop) {
+        const meters = Math.round(calcDistanceMeters(state.bus.lat, state.bus.lng, targetStop.lat, targetStop.lng));
+        const minutes = Math.max(1, Math.round(meters / 350));
+        etaEl.textContent = state.bus.active ? `Circa ${minutes} min` : `Orario previsto ${targetStop.time}`;
+        distEl.textContent = `Distanza bus da ${targetStop.name}: ${meters} m`;
+      }
+
+      if (!parentMap) return;
+
+      if (busMarker) {
+        busMarker.setLatLng([state.bus.lat, state.bus.lng]);
+      }
+
+      stopMarkers.forEach((m) => parentMap.removeLayer(m));
+      stopMarkers = [];
+
+      const coords = state.stops.map((s) => [s.lat, s.lng]);
+      if (routePolyline) parentMap.removeLayer(routePolyline);
+      routePolyline = L.polyline(coords, { color: '#0284c7', weight: 4, opacity: 0.7, dashArray: '6, 6' }).addTo(parentMap);
+
+      state.stops.forEach((s) => {
+        const isTarget = targetStop && s.id === targetStop.id;
+        const marker = L.circleMarker([s.lat, s.lng], {
+          radius: isTarget ? 9 : 6,
+          color: isTarget ? '#d97706' : '#0f172a',
+          fillColor: isTarget ? '#fbbf24' : '#38bdf8',
+          fillOpacity: 1,
+          weight: 2
+        })
+          .addTo(parentMap)
+          .bindPopup(`<strong>${s.name}</strong><br>Orario: ${s.time}${isTarget ? '<br><em>Fermata alunno</em>' : ''}`);
+        stopMarkers.push(marker);
+      });
+    }
+
+    /* -------------------- 2. AREA AUTISTA -------------------- */
+
+    function toggleRealGPS() {
+      if (state.bus.mode === 'real') {
+        stopAllGPS();
+        return;
+      }
+      stopAllGPS();
+
+      if (!('geolocation' in navigator)) {
+        alert('Geolocalizzazione non supportata da questo dispositivo.');
+        return;
+      }
+
+      state.bus.active = true;
+      state.bus.mode = 'real';
+      saveState();
+
+      realWatchId = navigator.geolocation.watchPosition(
+        (pos) => {
+          state.bus.lat = Number(pos.coords.latitude.toFixed(5));
+          state.bus.lng = Number(pos.coords.longitude.toFixed(5));
+          state.bus.updatedAt = nowTime();
+          saveState();
+        },
+        (err) => {
+          alert('Impossibile leggere il GPS: ' + err.message);
+          stopAllGPS();
+        },
+        { enableHighAccuracy: true, maximumAge: 3000 }
+      );
+    }
+
+    function toggleSimGPS() {
+      if (state.bus.mode === 'sim') {
+        stopAllGPS();
+        return;
+      }
+      stopAllGPS();
+
+      state.bus.active = true;
+      state.bus.mode = 'sim';
+      simStep = 0;
+      saveState();
+
+      const waypoints = buildSimulationWaypoints();
+      simIntervalId = setInterval(() => {
+        const pt = waypoints[simStep % waypoints.length];
+        state.bus.lat = pt.lat;
+        state.bus.lng = pt.lng;
+        state.bus.updatedAt = nowTime();
+        simStep++;
+        saveState();
+      }, 2500);
+    }
+
+    function stopAllGPS() {
+      if (realWatchId !== null) {
+        navigator.geolocation.clearWatch(realWatchId);
+        realWatchId = null;
+      }
+      if (simIntervalId !== null) {
+        clearInterval(simIntervalId);
+        simIntervalId = null;
+      }
+      state.bus.active = false;
+      state.bus.mode = 'off';
+      saveState();
+    }
+
+    function buildSimulationWaypoints() {
+      const pts = [];
+      const stops = state.stops;
+      if (stops.length < 2) return [{ lat: 41.9942, lng: 13.0165 }];
+
+      for (let i = 0; i < stops.length - 1; i++) {
+        const a = stops[i];
+        const b = stops[i + 1];
+        for (let step = 0; step < 5; step++) {
+          const t = step / 5;
+          pts.push({
+            lat: Number((a.lat + (b.lat - a.lat) * t).toFixed(5)),
+            lng: Number((a.lng + (b.lng - a.lng) * t).toFixed(5))
+          });
+        }
+      }
+      return pts;
+    }
+
+    async function toggleQRScanner() {
+      const readerEl = document.getElementById('qr-reader');
+      const btn = document.getElementById('btn-scanner');
+
+      if (scannerRunning && html5QrCode) {
+        await html5QrCode.stop();
+        readerEl.classList.add('hidden');
+        btn.textContent = '📷 Apri Fotocamera';
+        scannerRunning = false;
+        return;
+      }
+
+      readerEl.classList.remove('hidden');
+      btn.textContent = '⏹ Chiudi Fotocamera';
+      html5QrCode = new Html5Qrcode('qr-reader');
+
+      try {
+        await html5QrCode.start(
+          { facingMode: 'environment' },
+          { fps: 10, qrbox: { width: 220, height: 220 } },
+          (decodedText) => {
+            processQRScan(decodedText);
+          }
+        );
+        scannerRunning = true;
+      } catch (err) {
+        readerEl.classList.add('hidden');
+        btn.textContent = '📷 Apri Fotocamera';
+        alert('Fotocamera non disponibile o permesso negato. Usa "Foto QR" o il codice manuale.');
+      }
+    }
+
+    async function scanQRFromFile(event) {
+      const file = event.target.files[0];
+      if (!file) return;
+
+      const tempScanner = new Html5Qrcode('qr-reader');
+      try {
+        const decodedText = await tempScanner.scanFile(file, true);
+        processQRScan(decodedText);
+      } catch (err) {
+        alert('Nessun codice QR valido rilevato nell’immagine.');
+      } finally {
+        event.target.value = '';
+      }
+    }
+
+    function processQRScan(rawCode) {
+      const code = (rawCode || '').trim().toUpperCase();
+      const feedback = document.getElementById('scan-feedback');
+      const input = document.getElementById('manual-qr-input');
+
+      if (!code) return;
+      const st = state.students.find((s) => s.code === code);
+
+      if (!st) {
+        feedback.textContent = `❌ Codice "${code}" non riconosciuto in archivio.`;
+        feedback.className = 'text-xs font-bold text-rose-600';
+        return;
+      }
+
+      if (st.status === 'attesa' || st.status === 'sceso') {
+        st.status = 'a_bordo';
+      } else {
+        st.status = 'sceso';
+      }
+      st.lastUpdate = nowTime();
+      input.value = '';
+
+      const azione = st.status === 'a_bordo' ? 'SALITO A BORDO 🚌' : 'SCESO DALLO SCUOLABUS ✅';
+      feedback.textContent = `${st.code} (${st.name}): ${azione} alle ${st.lastUpdate}`;
+      feedback.className = 'text-xs font-bold text-emerald-700';
+
+      saveState();
+    }
+
+    function setStudentStatusManual(code, newStatus) {
+      const st = state.students.find((s) => s.code === code);
+      if (!st) return;
+      st.status = newStatus;
+      st.lastUpdate = nowTime();
+      saveState();
+    }
+
+    function renderDriverView() {
+      const gpsStateEl = document.getElementById('driver-gps-state');
+      const coordsEl = document.getElementById('driver-coords');
+      const btnSim = document.getElementById('btn-sim-gps');
+      const btnReal = document.getElementById('btn-real-gps');
+
+      if (state.bus.active) {
+        gpsStateEl.textContent = state.bus.mode === 'sim' ? 'SIMULAZIONE' : 'GPS ATTIVO';
+        gpsStateEl.className = 'text-xs font-bold px-2.5 py-1 rounded-full bg-emerald-100 text-emerald-800';
+      } else {
+        gpsStateEl.textContent = 'SPENTO';
+        gpsStateEl.className = 'text-xs font-bold px-2.5 py-1 rounded-full bg-slate-100 text-slate-600';
+      }
+
+      btnSim.textContent = state.bus.mode === 'sim' ? '⏹ Ferma Simulazione' : '🚌 Simula Percorso Bus';
+      btnReal.textContent = state.bus.mode === 'real' ? '⏹ Ferma GPS Reale' : '📍 Avvia GPS Reale';
+      coordsEl.textContent = `Lat: ${state.bus.lat} · Lng: ${state.bus.lng} (Marano Equo)`;
+
+      const altStudents = state.students.filter((s) => s.altStopId);
+      const altBox = document.getElementById('driver-alt-stops-box');
+      const altList = document.getElementById('driver-alt-stops-list');
+      const altCount = document.getElementById('alt-stops-count');
+
+      if (altStudents.length > 0) {
+        altBox.classList.remove('hidden');
+        altCount.textContent = `${altStudents.length} variazion${altStudents.length === 1 ? 'e' : 'i'}`;
+        altList.innerHTML = altStudents
+          .map((s) => {
+            const stop = getStopById(s.altStopId);
+            return `
+              <div class="bg-white border border-amber-300 rounded-xl p-3 text-xs">
+                <div class="font-bold text-slate-900">${s.name} <span class="font-mono text-amber-800">(${s.code})</span></div>
+                <div class="text-amber-900 font-semibold mt-1">📍 Nuova discesa: ${stop ? stop.name : s.altStopId}</div>
+                <div class="text-slate-600 mt-0.5 italic">"${s.altNote || 'Nessuna nota'}"</div>
+              </div>
+            `;
+          })
+          .join('');
+      } else {
+        altBox.classList.add('hidden');
+      }
+
+      const missingStudents = state.students.filter((s) => s.status === 'attesa');
+      const missingBox = document.getElementById('missing-box');
+      const missingCount = document.getElementById('missing-count');
+      const missingList = document.getElementById('missing-list');
+
+      missingCount.textContent = `${missingStudents.length} mancanti`;
+      if (state.corsa === 'ritorno' && missingStudents.length > 0) {
+        missingBox.classList.remove('opacity-75');
+      } else {
+        missingBox.classList.add('opacity-75');
+      }
+
+      if (missingStudents.length === 0) {
+        missingList.innerHTML = '<div class="col-span-full text-xs font-semibold text-emerald-800 bg-emerald-100/80 p-3 rounded-xl">✅ Tutti gli alunni risultano registrati!</div>';
+      } else {
+        missingList.innerHTML = missingStudents
+          .map((s) => {
+            const stop = getStopById(s.altStopId || s.stopId);
+            return `
+              <div class="bg-white border border-rose-200 rounded-xl p-3 flex items-center justify-between gap-2">
+                <div>
+                  <div class="font-bold text-xs text-slate-900">${s.name} (${s.code})</div>
+                  <div class="text-[11px] text-slate-500">${stop ? stop.name : '-'}</div>
+                  <a href="tel:${s.phone}" class="text-[11px] font-semibold text-blue-600 hover:underline">📞 ${s.phone}</a>
+                </div>
+                <button onclick="setStudentStatusManual('${s.code}', 'a_bordo')" class="bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold px-2.5 py-1.5 rounded-lg">
+                  Salito
+                </button>
+              </div>
+            `;
+          })
+          .join('');
+      }
+
+      const tbody = document.getElementById('driver-students-table');
+      tbody.innerHTML = state.students
+        .map((s) => {
+          const homeStop = getStopById(s.stopId);
+          const altStop = s.altStopId ? getStopById(s.altStopId) : null;
+
+          let badge = '<span class="px-2 py-0.5 rounded-full text-xs font-semibold bg-amber-100 text-amber-800">In attesa</span>';
+          if (s.status === 'a_bordo') {
+            badge = '<span class="px-2 py-0.5 rounded-full text-xs font-semibold bg-emerald-100 text-emerald-800">A bordo</span>';
+          } else if (s.status === 'sceso') {
+            badge = '<span class="px-2 py-0.5 rounded-full text-xs font-semibold bg-blue-100 text-blue-800">Sceso</span>';
+          }
+
+          const stopHtml = altStop
+            ? `<span class="font-bold text-amber-800">⚠️ ${altStop.name}</span><div class="text-[11px] text-slate-400 line-through">${homeStop ? homeStop.name : ''}</div>`
+            : `<span>${homeStop ? homeStop.name : '-'}</span>`;
+
+          return `
+            <tr class="hover:bg-slate-50">
+              <td class="py-3 px-3 font-mono font-bold text-xs">${s.code}</td>
+              <td class="py-3 px-3">
+                <div class="font-semibold text-slate-900">${s.name}</div>
+                <div class="text-xs text-slate-400">${s.school}</div>
+              </td>
+              <td class="py-3 px-3 text-xs">${stopHtml}</td>
+              <td class="py-3 px-3">${badge}<div class="text-[10px] text-slate-400 mt-0.5">${s.lastUpdate}</div></td>
+              <td class="py-3 px-3 text-right space-x-1 whitespace-nowrap">
+                <button onclick="setStudentStatusManual('${s.code}', 'a_bordo')" class="px-2.5 py-1 rounded-lg text-xs font-semibold bg-emerald-50 text-emerald-700 hover:bg-emerald-100 border border-emerald-200">
+                  Sale
+                </button>
+                <button onclick="setStudentStatusManual('${s.code}', 'sceso')" class="px-2.5 py-1 rounded-lg text-xs font-semibold bg-blue-50 text-blue-700 hover:bg-blue-100 border border-blue-200">
+                  Scende
+                </button>
+              </td>
+            </tr>
+          `;
+        })
+        .join('');
+    }
+
+    /* -------------------- 3. AREA COMUNE -------------------- */
+
+    function unlockComune() {
+      const pin = document.getElementById('comune-pin').value.trim();
+      if (pin !== ADMIN_PIN) {
+        alert('PIN non valido (usa 2025 per la demo).');
+        return;
+      }
+      document.getElementById('comune-lock').classList.add('hidden');
+      document.getElementById('comune-panel').classList.remove('hidden');
+      renderComuneView();
+    }
+
+    function setCorsa(tipo) {
+      state.corsa = tipo;
+      saveState();
+    }
+
+    function resetPresenze() {
+      if (!confirm('Vuoi azzerare tutte le timbrature e le richieste di cambio fermata di oggi?')) return;
+      state.students.forEach((s) => {
+        s.status = 'attesa';
+        s.lastUpdate = '-';
+        s.altStopId = '';
+        s.altNote = '';
+      });
+      saveState();
+    }
+
+    function addStudent() {
+      const name = document.getElementById('new-st-name').value.trim();
+      const school = document.getElementById('new-st-school').value.trim() || 'Scuola Primaria Marano';
+      const stopId = document.getElementById('new-st-stop').value;
+      const phone = document.getElementById('new-st-phone').value.trim() || '-';
+
+      if (!name) {
+        alert('Inserisci nome e cognome dell’alunno.');
+        return;
+      }
+
+      const nextNum = state.students.length + 1;
+      const code = `ME-${String(nextNum).padStart(3, '0')}`;
+
+      state.students.push({
+        code,
+        name,
+        school,
+        stopId,
+        phone,
+        status: 'attesa',
+        lastUpdate: '-',
+        altStopId: '',
+        altNote: ''
+      });
+
+      document.getElementById('new-st-name').value = '';
+      document.getElementById('new-st-school').value = '';
+      document.getElementById('new-st-phone').value = '';
+      saveState();
+    }
+
+    function deleteStudent(code) {
+      if (!confirm(`Eliminare l'alunno ${code} dall'archivio?`)) return;
+      state.students = state.students.filter((s) => s.code !== code);
+      if (selectedStudentCode === code) selectedStudentCode = null;
+      saveState();
+    }
+
+    function addStop() {
+      const name = document.getElementById('new-stop-name').value.trim();
+      const lat = parseFloat(document.getElementById('new-stop-lat').value);
+      const lng = parseFloat(document.getElementById('new-stop-lng').value);
+      const time = document.getElementById('new-stop-time').value || '07:45';
+
+      if (!name || isNaN(lat) || isNaN(lng)) {
+        alert('Compila nome fermata, latitudine e longitudine valide.');
+        return;
+      }
+
+      const id = 'F' + (state.stops.length + 1) + '_' + Date.now().toString().slice(-3);
+      state.stops.push({ id, name, lat, lng, time });
+
+      document.getElementById('new-stop-name').value = '';
+      document.getElementById('new-stop-lat').value = '';
+      document.getElementById('new-stop-lng').value = '';
+      saveState();
+    }
+
+    function renderComuneView() {
+      const altStudents = state.students.filter((s) => s.altStopId);
+      const box = document.getElementById('comune-alt-stops-box');
+      const list = document.getElementById('comune-alt-stops-list');
+
+      if (altStudents.length > 0) {
+        box.classList.remove('hidden');
+        list.innerHTML = altStudents
+          .map((s) => {
+            const stop = getStopById(s.altStopId);
+            return `<div class="bg-white p-2.5 rounded-lg border border-amber-200 flex justify-between">
+              <span><strong>${s.name} (${s.code})</strong> → Discesa straordinaria: <strong>${stop ? stop.name : '-'}</strong></span>
+              <span class="text-slate-500 italic">${s.altNote}</span>
+            </div>`;
+          })
+          .join('');
+      } else {
+        box.classList.add('hidden');
+      }
+
+      const printArea = document.getElementById('print-area');
+      if (!printArea) return;
+
+      printArea.innerHTML = state.students
+        .map((s) => {
+          const stop = getStopById(s.stopId);
+          return `
+            <div class="qr-card-item border border-slate-200 rounded-2xl p-4 flex items-center justify-between gap-3 bg-slate-50/50">
+              <div class="space-y-1">
+                <span class="text-xs font-mono font-bold bg-amber-400 text-slate-950 px-2 py-0.5 rounded">${s.code}</span>
+                <h4 class="font-bold text-slate-900 text-sm">${s.name}</h4>
+                <p class="text-xs text-slate-500">${s.school}</p>
+                <p class="text-[11px] text-slate-600">📍 ${stop ? stop.name : '-'}</p>
+                <button onclick="deleteStudent('${s.code}')" class="text-[11px] text-rose-600 hover:underline pt-1">Rimuovi</button>
+              </div>
+              <div id="admin-qr-${s.code}" class="bg-white p-1.5 rounded-xl border border-slate-200 shrink-0"></div>
+            </div>
+          `;
+        })
+        .join('');
+
+      state.students.forEach((s) => {
+        const el = document.getElementById(`admin-qr-${s.code}`);
+        if (el) {
+          new QRCode(el, {
+            text: s.code,
+            width: 84,
+            height: 84,
+            colorDark: '#0f172a',
+            colorLight: '#ffffff'
+          });
+        }
+      });
+    }
+
+    /* -------------------- FUNZIONI DI UTILITÀ -------------------- */
+
+    function getStopById(id) {
+      return state.stops.find((s) => s.id === id) || null;
+    }
+
+    function nowTime() {
+      return new Date().toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+    }
+
+    function calcDistanceMeters(lat1, lon1, lat2, lon2) {
+      const R = 6371e3;
+      const toRad = (deg) => (deg * Math.PI) / 180;
+      const dLat = toRad(lat2 - lat1);
+      const dLon = toRad(lon2 - lon1);
+      const a =
+        Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+        Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLon / 2) * Math.sin(dLon / 2);
+      const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+      return R * c;
+    }
+  </script>
+</body>
+</html>
