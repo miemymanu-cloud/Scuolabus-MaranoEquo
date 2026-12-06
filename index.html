@@ -484,7 +484,7 @@
 
 <script>
 /* ==========================================================================
-   CONFIGURAZIONE FIREBASE (FIRESTORE + REALTIME DATABASE)
+   SCUOLABUS MARANO EQUO - VERSIONE RESILIENTE PER GITHUB PAGES & FIREBASE
    ========================================================================== */
 const FIREBASE_CONFIG = {
   apiKey: "AIzaSyChTCbZ79nWf_zN3W_P_BaFE-eU7DCgVLs",
@@ -496,17 +496,122 @@ const FIREBASE_CONFIG = {
   appId: "1:1015694353008:web:f170be9eb113f4b9554ab5"
 };
 
+const LOCAL_STORAGE_KEY = "scuolabus_marano_equo_v1";
+const RUN_MEMORY_STORAGE_KEY = "scuolabus_marano_equo_run_memory_v1";
+const RIDE_PERSISTENCE_KEY = "scuolabus_marano_equo_ride_session_v1";
+const ADMIN_PIN_STORAGE_KEY = "scuolabus_marano_equo_admin_pin_v1";
+const DRIVER_PIN_STORAGE_KEY = "scuolabus_marano_equo_driver_pin_v1";
+
+let COMUNE_PIN = "8492";
+let currentDriverPin = "5729";
+
+const DEFAULT_STOPS = [
+  { id: "stop-1", name: "Piazza Vittorio Emanuele", lat: 41.9942, lng: 13.0165, time: "07:35" },
+  { id: "stop-2", name: "Via Roma / Bivio", lat: 41.9958, lng: 13.0148, time: "07:42" },
+  { id: "stop-3", name: "Località Colle / Fontana", lat: 41.9974, lng: 13.0192, time: "07:50" },
+  { id: "stop-4", name: "Plesso Scolastico Marano Equo", lat: 41.9931, lng: 13.0184, time: "08:00" }
+];
+
+const DEFAULT_STUDENTS = [
+  { id: "ME-001", code: "ME-001", qrPayload: "", parentPin: "", name: "Giulia Rossi", school: "Scuola Primaria Marano Equo", defaultStopId: "stop-1", phone: "3331112233", status: "in_attesa", lastUpdate: "-", altStopId: null, altNote: "" },
+  { id: "ME-002", code: "ME-002", qrPayload: "", parentPin: "", name: "Lorenzo Bianchi", school: "Scuola Primaria Marano Equo", defaultStopId: "stop-2", phone: "3332223344", status: "in_attesa", lastUpdate: "-", altStopId: null, altNote: "" },
+  { id: "ME-003", code: "ME-003", qrPayload: "", parentPin: "", name: "Sofia Conti", school: "Scuola Secondaria I Grado", defaultStopId: "stop-3", phone: "3333334455", status: "in_attesa", lastUpdate: "-", altStopId: null, altNote: "" },
+  { id: "ME-004", code: "ME-004", qrPayload: "", parentPin: "", name: "Matteo Ferri", school: "Scuola Primaria Marano Equo", defaultStopId: "stop-1", phone: "3334445566", status: "in_attesa", lastUpdate: "-", altStopId: null, altNote: "" }
+];
+
+const MARANO_KNOWN_STREETS = [
+  { label: "Piazza Vittorio Emanuele, Marano Equo", lat: 41.994200, lng: 13.016500 },
+  { label: "Via Roma, Marano Equo", lat: 41.995800, lng: 13.014800 },
+  { label: "Località Colle / Fontana, Marano Equo", lat: 41.997400, lng: 13.019200 },
+  { label: "Plesso Scolastico / Via della Scuola, Marano Equo", lat: 41.993100, lng: 13.018400 },
+  { label: "Via Sublacense, Marano Equo", lat: 41.991800, lng: 13.014200 },
+  { label: "Via Nazionale, Marano Equo", lat: 41.993600, lng: 13.015600 },
+  { label: "Via San Rocco, Marano Equo", lat: 41.995100, lng: 13.017600 }
+];
+
+const state = {
+  role: "genitori",
+  corsa: "andata",
+  corsaStato: "in_corso",
+  corsaTerminataAt: null,
+  bus: { lat: 41.9942, lng: 13.0165, mode: "off", updatedAt: null },
+  stops: DEFAULT_STOPS.map((s) => ({ ...s })),
+  students: DEFAULT_STUDENTS.map((s) => ({ ...s })),
+  selectedStudentCode: null,
+  autistaUnlocked: false,
+  comuneUnlocked: false
+};
+
 let db = null;
 let rtdb = null;
-let auth = null;
 let firebaseReady = false;
 let listenersStarted = false;
 let rtdbListenersStarted = false;
 let rtdbConnectedListenerAttached = false;
 let firestoreUnsubs = [];
 let fbKeepAliveInterval = null;
+let connectionForceTimer = null;
+let rideHeartbeatTimer = null;
+let rideWakeLock = null;
 let fbReconnectInFlight = false;
+let lastConnectionAttemptAt = 0;
 const rtEventHistory = [];
+
+let parentMap = null;
+let busMarker = null;
+let stopsLayerGroup = null;
+let routePolyline = null;
+let studentStopMarker = null;
+let currentTileLayer = null;
+let fallbackTileLayer = null;
+let currentTileMode = "voyager";
+
+let comuneMap = null;
+let comuneBusMarker = null;
+let comuneStopsLayer = null;
+let comuneRoutePolyline = null;
+
+let html5QrScanner = null;
+let scannerActive = false;
+let realGpsWatchId = null;
+let simIntervalId = null;
+let simRouteIndex = 0;
+let lastRealGpsAccuracyM = null;
+let lastRealGpsSpeedKmh = null;
+let realGpsStatusText = "In attesa di avvio";
+let lastGeocodedCoordKey = "";
+let currentBusStreetLabel = "Piazza Vittorio Emanuele, Marano Equo";
+let reverseGeocodeTimer = null;
+let proximityAlertTriggeredKey = null;
+
+function nowTime() {
+  return new Date().toLocaleTimeString("it-IT", { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+}
+
+function getStopById(stopId) {
+  return state.stops.find((s) => s.id === stopId) || null;
+}
+
+function getStudentByCode(code) {
+  if (!code) return null;
+  const clean = String(code).trim().toUpperCase();
+  return state.students.find((s) => {
+    const c = String(s.code || "").toUpperCase();
+    const q = String(s.qrPayload || "").toUpperCase();
+    return c === clean || (q && q === clean);
+  }) || null;
+}
+
+function haversineKm(lat1, lon1, lat2, lon2) {
+  const R = 6371;
+  const toRad = (v) => (v * Math.PI) / 180;
+  const dLat = toRad(lat2 - lat1);
+  const dLon = toRad(lon2 - lon1);
+  const a = Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+    Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) *
+    Math.sin(dLon / 2) * Math.sin(dLon / 2);
+  return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+}
 
 function logRealtimeEvent(msg) {
   const stamp = nowTime();
@@ -517,9 +622,7 @@ function logRealtimeEvent(msg) {
     logEl.innerHTML = rtEventHistory.map((item) => `<div class="py-0.5 border-b border-slate-100 last:border-b-0">${item}</div>`).join("");
   }
   const syncEl = document.getElementById("corsa-last-sync");
-  if (syncEl) {
-    syncEl.textContent = `Sync RT: ${stamp}`;
-  }
+  if (syncEl) syncEl.textContent = `Sync RT: ${stamp}`;
 }
 
 function setRtdbBadge(connected, label = "") {
@@ -538,61 +641,302 @@ function setRtdbBadge(connected, label = "") {
 function setDbStatusUI(statusType, message) {
   const dot = document.getElementById("db-dot");
   const text = document.getElementById("db-text");
-  if (!dot || !text) return;
-  if (statusType === "ok") {
-    dot.className = "w-2.5 h-2.5 rounded-full bg-emerald-400";
+  if (dot) {
+    dot.className = statusType === "ok"
+      ? "w-2.5 h-2.5 rounded-full bg-emerald-400"
+      : "w-2.5 h-2.5 rounded-full bg-amber-400 animate-pulse";
+  }
+  if (text) text.textContent = message;
+}
+
+function generateRandomUniqueQrCode(existingCodes = []) {
+  const used = new Set((Array.isArray(existingCodes) ? existingCodes : []).map((c) => String(c || "").trim().toUpperCase()).filter(Boolean));
+  const alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+  const randChunk = (len) => {
+    let out = "";
+    if (typeof crypto !== "undefined" && typeof crypto.getRandomValues === "function") {
+      const arr = new Uint32Array(len);
+      crypto.getRandomValues(arr);
+      for (let i = 0; i < len; i++) out += alphabet[arr[i] % alphabet.length];
+      return out;
+    }
+    for (let i = 0; i < len; i++) out += alphabet[Math.floor(Math.random() * alphabet.length)];
+    return out;
+  };
+  let candidate = "";
+  let attempts = 0;
+  do {
+    candidate = `${randChunk(4)}-${randChunk(4)}`;
+    attempts += 1;
+  } while (used.has(candidate) && attempts < 1000);
+  return candidate || `ME-${Date.now().toString(36).toUpperCase()}`;
+}
+
+function ensureRandomQrCodesForAllStudents(forceNew = false) {
+  const assigned = new Set();
+  state.students.forEach((st) => {
+    const existing = String(st.qrPayload || "").trim().toUpperCase();
+    if (!forceNew && existing && !assigned.has(existing)) {
+      st.qrPayload = existing;
+      assigned.add(existing);
+    } else {
+      const nextCode = generateRandomUniqueQrCode([...assigned, st.code]);
+      st.qrPayload = nextCode;
+      assigned.add(nextCode);
+    }
+  });
+}
+
+function getStudentQrPayload(student) {
+  if (!student) return "";
+  const used = state.students.filter((s) => s !== student && s.qrPayload).map((s) => String(s.qrPayload).trim().toUpperCase());
+  const cur = String(student.qrPayload || "").trim().toUpperCase();
+  if (!cur || used.includes(cur)) {
+    student.qrPayload = generateRandomUniqueQrCode([...used, student.code]);
   } else {
-    dot.className = "w-2.5 h-2.5 rounded-full bg-amber-400";
+    student.qrPayload = cur;
   }
-  text.textContent = message;
+  return student.qrPayload;
 }
 
-function initFirebase(isReinit = false) {
-  if (typeof firebase === "undefined" || !FIREBASE_CONFIG.apiKey || !FIREBASE_CONFIG.projectId) {
-    setDbStatusUI("warn", "Firebase in attesa / non connesso");
-    firebaseReady = false;
-    return;
+function generateRandomParentPin() {
+  if (typeof crypto !== "undefined" && typeof crypto.getRandomValues === "function") {
+    const arr = new Uint32Array(1);
+    crypto.getRandomValues(arr);
+    return String(100000 + (arr[0] % 900000));
   }
+  return String(Math.floor(100000 + Math.random() * 900000));
+}
+
+function ensureParentPinsForAllStudents(forceNew = false) {
+  state.students.forEach((st) => {
+    const cleanPin = String(st.parentPin || "").trim();
+    if (forceNew || !/^\d{4,8}$/.test(cleanPin)) {
+      st.parentPin = generateRandomParentPin();
+    } else {
+      st.parentPin = cleanPin;
+    }
+  });
+}
+
+function getStudentParentPin(student) {
+  if (!student) return "";
+  const cleanPin = String(student.parentPin || "").trim();
+  if (!/^\d{4,8}$/.test(cleanPin)) {
+    student.parentPin = generateRandomParentPin();
+  } else {
+    student.parentPin = cleanPin;
+  }
+  return student.parentPin;
+}
+
+function isRideActiveSession() {
+  return state.corsaStato !== "terminata";
+}
+
+function buildRunMemoryPayload() {
+  return {
+    savedAt: new Date().toISOString(),
+    dayKey: new Date().toISOString().slice(0, 10),
+    corsa: state.corsa,
+    corsaStato: state.corsaStato,
+    corsaTerminataAt: state.corsaTerminataAt,
+    bus: state.bus,
+    stops: state.stops,
+    students: state.students.map((st) => ({
+      code: st.code,
+      status: st.status,
+      altStopId: st.altStopId || null,
+      altNote: st.altNote || "",
+      lastUpdate: st.lastUpdate || "-",
+      qrPayload: st.qrPayload || "",
+      parentPin: st.parentPin || ""
+    }))
+  };
+}
+
+function saveLocalFallback() {
   try {
-    if (!firebase.apps.length) {
-      firebase.initializeApp(FIREBASE_CONFIG);
-    } else if (isReinit) {
-      const appInstance = firebase.app();
-      appInstance.options.apiKey = FIREBASE_CONFIG.apiKey;
-      appInstance.options.projectId = FIREBASE_CONFIG.projectId;
-      appInstance.options.authDomain = FIREBASE_CONFIG.authDomain;
-      if (FIREBASE_CONFIG.appId) appInstance.options.appId = FIREBASE_CONFIG.appId;
-      if (FIREBASE_CONFIG.databaseURL) appInstance.options.databaseURL = FIREBASE_CONFIG.databaseURL;
+    if (!isRideActiveSession()) {
+      localStorage.removeItem(RUN_MEMORY_STORAGE_KEY);
+      return;
     }
-    db = firebase.firestore();
-    auth = firebase.auth();
-    firebaseReady = true;
-    setDbStatusUI("ok", `Realtime (${FIREBASE_CONFIG.projectId})`);
-    startFirestoreListeners();
-    initRealtimeDatabaseSync();
-    startAdminPinListeners();
-    startDriverPinListeners();
-    if (!isReinit) {
-      seedFirestoreIfEmpty();
+    localStorage.setItem(RUN_MEMORY_STORAGE_KEY, JSON.stringify(buildRunMemoryPayload()));
+  } catch (_) {}
+}
+
+function loadLocalFallback() {
+  try {
+    const raw = localStorage.getItem(RUN_MEMORY_STORAGE_KEY);
+    if (!raw) return;
+    const saved = JSON.parse(raw);
+    if (!saved || typeof saved !== "object") return;
+    const todayKey = new Date().toISOString().slice(0, 10);
+    if ((saved.dayKey && saved.dayKey !== todayKey) || saved.corsaStato === "terminata") {
+      localStorage.removeItem(RUN_MEMORY_STORAGE_KEY);
+      return;
     }
-  } catch (err) {
-    console.warn("Firebase non disponibile, continuo in modalità locale:", err);
-    firebaseReady = false;
-    db = null;
-    setDbStatusUI("warn", "Firebase non connesso");
+    if (saved.corsa) state.corsa = saved.corsa;
+    if (saved.corsaStato) state.corsaStato = saved.corsaStato;
+    if (saved.corsaTerminataAt !== undefined) state.corsaTerminataAt = saved.corsaTerminataAt || null;
+    if (saved.bus && typeof saved.bus === "object") {
+      state.bus = {
+        lat: Number(saved.bus.lat ?? state.bus.lat),
+        lng: Number(saved.bus.lng ?? state.bus.lng),
+        mode: saved.bus.mode || state.bus.mode || "off",
+        updatedAt: saved.bus.updatedAt || state.bus.updatedAt || null
+      };
+    }
+    if (Array.isArray(saved.stops) && saved.stops.length) state.stops = saved.stops;
+    if (Array.isArray(saved.students) && saved.students.length) {
+      const byCode = new Map(saved.students.map((s) => [String(s.code || "").toUpperCase(), s]));
+      state.students = state.students.map((st) => {
+        const hit = byCode.get(String(st.code || "").toUpperCase());
+        if (!hit) return st;
+        return {
+          ...st,
+          status: hit.status || st.status || "in_attesa",
+          altStopId: hit.altStopId !== undefined ? hit.altStopId : st.altStopId,
+          altNote: hit.altNote !== undefined ? hit.altNote : st.altNote,
+          lastUpdate: hit.lastUpdate || st.lastUpdate || "-",
+          qrPayload: hit.qrPayload || st.qrPayload || "",
+          parentPin: hit.parentPin || st.parentPin || ""
+        };
+      });
+    }
+  } catch (_) {}
+}
+
+function saveRideSessionSnapshot() {
+  try {
+    if (!isRideActiveSession()) {
+      localStorage.removeItem(RIDE_PERSISTENCE_KEY);
+      return;
+    }
+    localStorage.setItem(RIDE_PERSISTENCE_KEY, JSON.stringify({
+      updatedAt: new Date().toISOString(),
+      role: state.role,
+      corsa: state.corsa,
+      corsaStato: state.corsaStato,
+      selectedStudentCode: state.selectedStudentCode,
+      parentCode: (document.getElementById("parent-code-input")?.value || "").trim().toUpperCase(),
+      parentPin: (document.getElementById("parent-pin-input")?.value || "").trim(),
+      autistaUnlocked: Boolean(state.autistaUnlocked),
+      comuneUnlocked: Boolean(state.comuneUnlocked),
+      busMode: state.bus?.mode || "off",
+      busLat: state.bus?.lat ?? 41.9942,
+      busLng: state.bus?.lng ?? 13.0165
+    }));
+  } catch (_) {}
+}
+
+function restoreRideSessionSnapshot() {
+  try {
+    const raw = localStorage.getItem(RIDE_PERSISTENCE_KEY);
+    if (!raw) return;
+    const snap = JSON.parse(raw);
+    if (!snap || typeof snap !== "object" || snap.corsaStato === "terminata") {
+      localStorage.removeItem(RIDE_PERSISTENCE_KEY);
+      return;
+    }
+    if (snap.corsa) state.corsa = snap.corsa;
+    if (snap.corsaStato) state.corsaStato = snap.corsaStato;
+    if (snap.selectedStudentCode) state.selectedStudentCode = snap.selectedStudentCode;
+    if (snap.autistaUnlocked) state.autistaUnlocked = true;
+    if (snap.comuneUnlocked) state.comuneUnlocked = true;
+    if (snap.busLat !== undefined && snap.busLng !== undefined) {
+      state.bus = {
+        ...state.bus,
+        lat: Number(snap.busLat),
+        lng: Number(snap.busLng),
+        mode: snap.busMode || state.bus.mode || "off"
+      };
+    }
+    setTimeout(() => {
+      const codeInp = document.getElementById("parent-code-input");
+      const pinInp = document.getElementById("parent-pin-input");
+      if (codeInp && snap.parentCode && !codeInp.value) codeInp.value = snap.parentCode;
+      if (pinInp && snap.parentPin && !pinInp.value) pinInp.value = snap.parentPin;
+      if (state.autistaUnlocked) {
+        document.getElementById("autista-lock")?.classList.add("hidden");
+        document.getElementById("autista-panel")?.classList.remove("hidden");
+      }
+      if (state.comuneUnlocked) {
+        document.getElementById("comune-lock")?.classList.add("hidden");
+        document.getElementById("comune-panel")?.classList.remove("hidden");
+      }
+      if (state.selectedStudentCode) renderParentDashboard();
+    }, 60);
+  } catch (_) {}
+}
+
+function sanitizePin(val) {
+  const digits = String(val || "").replace(/\D+/g, "").slice(0, 8);
+  return digits.length >= 4 ? digits : null;
+}
+
+function syncDriverPinUI() {
+  const disp = document.getElementById("comune-driver-pin-display");
+  const inp = document.getElementById("comune-driver-pin-input");
+  if (disp) disp.textContent = currentDriverPin;
+  if (inp && !inp.value) inp.placeholder = `PIN attuale: ${currentDriverPin}`;
+}
+
+function loadDriverPinLocal() {
+  try {
+    const saved = sanitizePin(localStorage.getItem(DRIVER_PIN_STORAGE_KEY));
+    if (saved) currentDriverPin = saved;
+  } catch (_) {}
+  syncDriverPinUI();
+}
+
+function syncAdminPinUI() {
+  if (!COMUNE_PIN) COMUNE_PIN = "8492";
+  const disp = document.getElementById("comune-admin-pin-display");
+  const lockPinEl = document.getElementById("comune-lock-active-pin");
+  const loginInp = document.getElementById("comune-pin");
+  const inp = document.getElementById("comune-admin-pin-input");
+  if (disp) disp.textContent = COMUNE_PIN;
+  if (lockPinEl) lockPinEl.textContent = COMUNE_PIN;
+  if (loginInp && !loginInp.value) loginInp.value = COMUNE_PIN;
+  if (inp && !inp.value) inp.placeholder = `PIN attuale: ${COMUNE_PIN}`;
+}
+
+function loadAdminPinLocal() {
+  try {
+    const saved = sanitizePin(localStorage.getItem(ADMIN_PIN_STORAGE_KEY));
+    if (saved) COMUNE_PIN = saved;
+  } catch (_) {}
+  syncAdminPinUI();
+}
+
+function handleFirestoreError(err, contextLabel) {
+  console.warn(`Avviso Firestore (${contextLabel}):`, err);
+  if (!err) return;
+  if (err.code === "permission-denied") {
+    setDbStatusUI("warn", "Firestore: Permessi negati");
+  } else if (err.code === "unavailable" || err.code === "failed-precondition") {
+    setDbStatusUI("warn", "Riconnessione Realtime...");
   }
 }
 
-function initRealtimeDatabaseSync() {
-  if (!firebaseReady || typeof firebase.database !== "function") return;
-  try {
-    const dbUrl = FIREBASE_CONFIG.databaseURL || `https://${FIREBASE_CONFIG.projectId}-default-rtdb.europe-west1.firebasedatabase.app`;
-    rtdb = firebase.database(dbUrl);
-    attachRtdbConnectionWatcher();
-    startRealtimeDatabaseListeners();
-  } catch (err) {
-    console.warn("Realtime Database non inizializzato:", err);
+function stopAllFirebaseListeners() {
+  firestoreUnsubs.forEach((unsub) => {
+    try { if (typeof unsub === "function") unsub(); } catch (_) {}
+  });
+  firestoreUnsubs = [];
+  listenersStarted = false;
+  if (rtdb) {
+    try {
+      rtdb.ref("scuolabus/corsa").off();
+      rtdb.ref("scuolabus/busLive").off();
+      rtdb.ref("scuolabus/fermate").off();
+      rtdb.ref("scuolabus/alunni").off();
+      rtdb.ref("scuolabus/config/driverPin").off();
+      rtdb.ref("scuolabus/config/adminPin").off();
+    } catch (_) {}
   }
+  rtdbListenersStarted = false;
 }
 
 function attachRtdbConnectionWatcher() {
@@ -634,14 +978,12 @@ function startRealtimeDatabaseListeners() {
       renderDriverViews();
       renderParentDashboard();
       renderComuneViews();
-      logRealtimeEvent(`Corsa aggiornata: ${state.corsa.toUpperCase()} (${state.corsaStato})`);
     }
   }, () => {});
 
   rtdb.ref("scuolabus/busLive").on("value", (snap) => {
     const d = snap.val();
-    if (!d) return;
-    if (simIntervalId || realGpsWatchId !== null) return;
+    if (!d || simIntervalId || realGpsWatchId !== null) return;
     state.bus = {
       lat: Number(d.lat ?? state.bus.lat ?? 41.9942),
       lng: Number(d.lng ?? state.bus.lng ?? 13.0165),
@@ -652,7 +994,6 @@ function startRealtimeDatabaseListeners() {
     renderDriverGpsStatus();
     updateMapAndETA();
     renderComuneViews();
-    logRealtimeEvent(`GPS Bus: ${Number(state.bus.lat).toFixed(5)}, ${Number(state.bus.lng).toFixed(5)} [${state.bus.mode}]`);
   }, () => {});
 
   rtdb.ref("scuolabus/fermate").on("value", (snap) => {
@@ -680,39 +1021,35 @@ function startRealtimeDatabaseListeners() {
       ensureParentPinsForAllStudents(false);
       saveLocalFallback();
       renderCorsaBanner();
-      renderParentDropdown();
       renderParentDashboard();
       renderDriverViews();
       renderComuneViews();
-      logRealtimeEvent(`Alunni sincronizzati (${state.students.length} iscritti)`);
     }
   }, () => {});
-}
 
-function stopAllFirebaseListeners() {
-  firestoreUnsubs.forEach((unsub) => {
-    try { if (typeof unsub === "function") unsub(); } catch (_) {}
-  });
-  firestoreUnsubs = [];
-  listenersStarted = false;
+  rtdb.ref("scuolabus/config/driverPin").on("value", (snap) => {
+    const pin = sanitizePin(snap.val());
+    if (pin && pin !== currentDriverPin) {
+      currentDriverPin = pin;
+      syncDriverPinUI();
+    }
+  }, () => {});
 
-  if (rtdb) {
-    try {
-      rtdb.ref("scuolabus/corsa").off();
-      rtdb.ref("scuolabus/busLive").off();
-      rtdb.ref("scuolabus/fermate").off();
-      rtdb.ref("scuolabus/alunni").off();
-    } catch (_) {}
-  }
-  rtdbListenersStarted = false;
+  rtdb.ref("scuolabus/config/adminPin").on("value", (snap) => {
+    const pin = sanitizePin(snap.val());
+    if (pin && pin !== COMUNE_PIN) {
+      COMUNE_PIN = pin;
+      syncAdminPinUI();
+    }
+  }, () => {});
 }
 
 function startFirestoreListeners() {
   if (listenersStarted || !db) return;
   listenersStarted = true;
 
-  const u1 = db.collection("config").doc("corsa").onSnapshot(
-    (doc) => {
+  firestoreUnsubs.push(
+    db.collection("config").doc("corsa").onSnapshot((doc) => {
       if (!doc.exists) return;
       const d = doc.data() || {};
       state.corsa = d.corsaAttiva || "andata";
@@ -723,14 +1060,10 @@ function startFirestoreListeners() {
       renderDriverViews();
       renderParentDashboard();
       renderComuneViews();
-    },
-    (err) => handleFirestoreError(err, "config/corsa")
-  );
+    }, (err) => handleFirestoreError(err, "config/corsa")),
 
-  const u2 = db.collection("bus").doc("live").onSnapshot(
-    (doc) => {
-      if (!doc.exists) return;
-      if (simIntervalId || realGpsWatchId !== null) return;
+    db.collection("bus").doc("live").onSnapshot((doc) => {
+      if (!doc.exists || simIntervalId || realGpsWatchId !== null) return;
       const d = doc.data();
       state.bus = {
         lat: Number(d.lat ?? 41.9942),
@@ -742,12 +1075,9 @@ function startFirestoreListeners() {
       renderDriverGpsStatus();
       updateMapAndETA();
       renderComuneViews();
-    },
-    (err) => handleFirestoreError(err, "bus/live")
-  );
+    }, (err) => handleFirestoreError(err, "bus/live")),
 
-  const u3 = db.collection("fermate").orderBy("time").onSnapshot(
-    (snap) => {
+    db.collection("fermate").orderBy("time").onSnapshot((snap) => {
       if (!snap.empty) {
         state.stops = snap.docs.map((doc) => ({ id: doc.id, ...doc.data() }));
       }
@@ -757,12 +1087,9 @@ function startFirestoreListeners() {
       renderDriverViews();
       renderComuneViews();
       updateMapAndETA();
-    },
-    (err) => handleFirestoreError(err, "fermate")
-  );
+    }, (err) => handleFirestoreError(err, "fermate")),
 
-  const u4 = db.collection("alunni").orderBy("code").onSnapshot(
-    (snap) => {
+    db.collection("alunni").orderBy("code").onSnapshot((snap) => {
       if (!snap.empty) {
         state.students = snap.docs.map((doc) => ({ id: doc.id, ...doc.data() }));
         ensureRandomQrCodesForAllStudents(false);
@@ -770,87 +1097,70 @@ function startFirestoreListeners() {
       }
       saveLocalFallback();
       renderCorsaBanner();
-      renderParentDropdown();
       renderParentDashboard();
       renderDriverViews();
       renderComuneViews();
-    },
-    (err) => handleFirestoreError(err, "alunni")
-  );
+    }, (err) => handleFirestoreError(err, "alunni")),
 
-  firestoreUnsubs.push(u1, u2, u3, u4);
+    db.collection("config").doc("autista").onSnapshot((doc) => {
+      if (!doc.exists) return;
+      const pin = sanitizePin(doc.data()?.pin);
+      if (pin && pin !== currentDriverPin) {
+        currentDriverPin = pin;
+        syncDriverPinUI();
+      }
+    }, () => {}),
+
+    db.collection("config").doc("comune").onSnapshot((doc) => {
+      if (!doc.exists) return;
+      const pin = sanitizePin(doc.data()?.pin);
+      if (pin && pin !== COMUNE_PIN) {
+        COMUNE_PIN = pin;
+        syncAdminPinUI();
+      }
+    }, () => {})
+  );
 }
 
-async function ensureFirebaseAlive(forceReconnect = false) {
-  if (fbReconnectInFlight) return;
-  fbReconnectInFlight = true;
+function initRealtimeDatabaseSync() {
+  if (!firebaseReady || typeof firebase.database !== "function") return;
   try {
-    if (!firebaseReady || !db || (typeof firebase !== "undefined" && !firebase.apps.length)) {
-      initFirebase(true);
-    }
-    if (!rtdb && firebaseReady) {
-      initRealtimeDatabaseSync();
-    }
+    const dbUrl = FIREBASE_CONFIG.databaseURL || `https://${FIREBASE_CONFIG.projectId}-default-rtdb.europe-west1.firebasedatabase.app`;
+    rtdb = firebase.database(dbUrl);
     attachRtdbConnectionWatcher();
-
-    if (firebaseReady && db) {
-      try { await db.enableNetwork(); } catch (_) {}
-      if (!listenersStarted) startFirestoreListeners();
-      try {
-        const snap = await db.collection("config").doc("corsa").get({ source: "server" }).catch(() => db.collection("config").doc("corsa").get());
-        if (snap && snap.exists) {
-          const d = snap.data() || {};
-          if (d.corsaAttiva) state.corsa = d.corsaAttiva;
-          if (d.statoCorsa || d.corsaStato) state.corsaStato = d.statoCorsa || d.corsaStato;
-          if (d.terminataAt !== undefined) state.corsaTerminataAt = d.terminataAt || null;
-          saveLocalFallback();
-          renderCorsaBanner();
-        }
-        setDbStatusUI("ok", `Realtime (${FIREBASE_CONFIG.projectId})`);
-      } catch (err) {
-        if (forceReconnect) {
-          stopAllFirebaseListeners();
-          if (rtdb) {
-            try { rtdb.ref(".info/connected").off(); } catch (_) {}
-          }
-          rtdbConnectedListenerAttached = false;
-          initFirebase(true);
-        }
-      }
-    }
-    if (rtdb) {
-      try {
-        rtdb.goOnline();
-        if (!rtdbListenersStarted) startRealtimeDatabaseListeners();
-      } catch (_) {}
-    }
-  } finally {
-    fbReconnectInFlight = false;
+    startRealtimeDatabaseListeners();
+  } catch (err) {
+    console.warn("Realtime Database non inizializzato:", err);
   }
 }
 
-function startFirebaseKeepAlive() {
-  if (fbKeepAliveInterval) clearInterval(fbKeepAliveInterval);
-  fbKeepAliveInterval = setInterval(() => {
-    if (navigator.onLine !== false) ensureFirebaseAlive(false);
-  }, 10000);
-
-  document.addEventListener("visibilitychange", () => {
-    if (!document.hidden && navigator.onLine !== false) ensureFirebaseAlive(true);
-  });
-  window.addEventListener("online", () => ensureFirebaseAlive(true));
-  window.addEventListener("focus", () => {
-    if (navigator.onLine !== false) ensureFirebaseAlive(false);
-  });
-}
-
-function handleFirestoreError(err, contextLabel) {
-  console.warn(`Avviso Firestore (${contextLabel}):`, err);
-  if (!err) return;
-  if (err.code === "permission-denied") {
-    setDbStatusUI("warn", "Firestore: Permessi negati");
-  } else if (err.code === "unavailable" || err.code === "failed-precondition") {
-    setDbStatusUI("warn", "Firestore non raggiungibile");
+function initFirebase(isReinit = false) {
+  if (typeof firebase === "undefined" || !FIREBASE_CONFIG.apiKey || !FIREBASE_CONFIG.projectId) {
+    setDbStatusUI("warn", "SDK Firebase in caricamento...");
+    firebaseReady = false;
+    return;
+  }
+  try {
+    if (!firebase.apps.length) {
+      firebase.initializeApp(FIREBASE_CONFIG);
+    } else if (isReinit) {
+      const appInstance = firebase.app();
+      appInstance.options.apiKey = FIREBASE_CONFIG.apiKey;
+      appInstance.options.projectId = FIREBASE_CONFIG.projectId;
+      appInstance.options.authDomain = FIREBASE_CONFIG.authDomain;
+      if (FIREBASE_CONFIG.appId) appInstance.options.appId = FIREBASE_CONFIG.appId;
+      if (FIREBASE_CONFIG.databaseURL) appInstance.options.databaseURL = FIREBASE_CONFIG.databaseURL;
+    }
+    db = firebase.firestore();
+    firebaseReady = true;
+    setDbStatusUI("ok", `Realtime (${FIREBASE_CONFIG.projectId})`);
+    startFirestoreListeners();
+    initRealtimeDatabaseSync();
+  } catch (err) {
+    console.warn("Firebase non disponibile, modalità locale attiva:", err);
+    firebaseReady = false;
+    db = null;
+    setDbStatusUI("warn", "Modalità Locale / Riconnessione...");
   }
 }
 
@@ -866,348 +1176,111 @@ async function seedFirestoreIfEmpty() {
       terminataAt: state.corsaTerminataAt || null,
       updatedAt: new Date().toISOString()
     };
-    const corsaDoc = await db.collection("config").doc("corsa").get();
-    if (!corsaDoc.exists) {
-      await db.collection("config").doc("corsa").set(corsaPayload, { merge: true });
+    const corsaDoc = await db.collection("config").doc("corsa").get().catch(() => null);
+    if (!corsaDoc || !corsaDoc.exists) {
+      await db.collection("config").doc("corsa").set(corsaPayload, { merge: true }).catch(() => {});
     }
     if (rtdb) {
       await rtdb.ref("scuolabus/corsa").update(corsaPayload).catch(() => {});
     }
 
-    const busPayload = {
-      lat: state.bus.lat,
-      lng: state.bus.lng,
-      mode: state.bus.mode,
-      updatedAt: new Date().toISOString()
-    };
-    const busDoc = await db.collection("bus").doc("live").get();
-    if (!busDoc.exists) {
-      await db.collection("bus").doc("live").set(busPayload, { merge: true });
-    }
-    if (rtdb) {
-      await rtdb.ref("scuolabus/busLive").update(busPayload).catch(() => {});
-    }
-
-    const stopsSnap = await db.collection("fermate").limit(1).get();
-    if (stopsSnap.empty) {
+    const stopsSnap = await db.collection("fermate").limit(1).get().catch(() => null);
+    if (stopsSnap && stopsSnap.empty) {
       const batch = db.batch();
       state.stops.forEach((stop) => {
         batch.set(db.collection("fermate").doc(stop.id), { name: stop.name, lat: stop.lat, lng: stop.lng, time: stop.time }, { merge: true });
       });
-      await batch.commit();
-    }
-    if (rtdb) {
-      const stopsMap = {};
-      state.stops.forEach((s) => { stopsMap[s.id] = { id: s.id, name: s.name, lat: s.lat, lng: s.lng, time: s.time }; });
-      await rtdb.ref("scuolabus/fermate").set(stopsMap).catch(() => {});
+      await batch.commit().catch(() => {});
     }
 
-    const studentsSnap = await db.collection("alunni").get();
-    if (studentsSnap.empty) {
+    const studentsSnap = await db.collection("alunni").limit(1).get().catch(() => null);
+    if (studentsSnap && studentsSnap.empty) {
       const batch = db.batch();
       state.students.forEach((st) => {
         batch.set(db.collection("alunni").doc(st.code), st, { merge: true });
       });
-      await batch.commit();
-    } else {
-      const batch = db.batch();
-      let hasPatch = false;
-      studentsSnap.forEach((doc) => {
-        const d = doc.data() || {};
-        const match = state.students.find((s) => s.code === (d.code || doc.id));
-        if (match) {
-          const patch = {};
-          if (!d.qrPayload && match.qrPayload) { patch.qrPayload = match.qrPayload; hasPatch = true; }
-          if (!d.parentPin && match.parentPin) { patch.parentPin = match.parentPin; hasPatch = true; }
-          if (hasPatch) batch.set(doc.ref, patch, { merge: true });
-        }
-      });
-      if (hasPatch) await batch.commit();
-    }
-    if (rtdb) {
-      const studentsMap = {};
-      state.students.forEach((st) => { studentsMap[st.code] = st; });
-      await rtdb.ref("scuolabus/alunni").set(studentsMap).catch(() => {});
+      await batch.commit().catch(() => {});
     }
     setDbStatusUI("ok", `Realtime (${FIREBASE_CONFIG.projectId})`);
-  } catch (err) {
-    handleFirestoreError(err, "seed iniziale");
-  }
-}
-
-/* ==========================================================================
-   STATO APPLICAZIONE & DATI INIZIALI
-   ========================================================================== */
-const LOCAL_STORAGE_KEY = "scuolabus_marano_equo_v1";
-const RUN_MEMORY_STORAGE_KEY = "scuolabus_marano_equo_run_memory_v1";
-const ADMIN_PIN_STORAGE_KEY = "scuolabus_marano_equo_admin_pin_v1";
-const DRIVER_PIN_STORAGE_KEY = "scuolabus_marano_equo_driver_pin_v1";
-let COMUNE_PIN = "8492";
-let currentDriverPin = "5729";
-
-const DEFAULT_STOPS = [
-  { id: "stop-1", name: "Piazza Vittorio Emanuele", lat: 41.9942, lng: 13.0165, time: "07:35" },
-  { id: "stop-2", name: "Via Roma / Bivio", lat: 41.9958, lng: 13.0148, time: "07:42" },
-  { id: "stop-3", name: "Località Colle / Fontana", lat: 41.9974, lng: 13.0192, time: "07:50" },
-  { id: "stop-4", name: "Plesso Scolastico Marano Equo", lat: 41.9931, lng: 13.0184, time: "08:00" }
-];
-
-const DEFAULT_STUDENTS = [
-  { id: "ME-001", code: "ME-001", qrPayload: "", parentPin: "", name: "Giulia Rossi", school: "Scuola Primaria Marano Equo", defaultStopId: "stop-1", phone: "3331112233", status: "in_attesa", lastUpdate: "-", altStopId: null, altNote: "" },
-  { id: "ME-002", code: "ME-002", qrPayload: "", parentPin: "", name: "Lorenzo Bianchi", school: "Scuola Primaria Marano Equo", defaultStopId: "stop-2", phone: "3332223344", status: "in_attesa", lastUpdate: "-", altStopId: null, altNote: "" },
-  { id: "ME-003", code: "ME-003", qrPayload: "", parentPin: "", name: "Sofia Conti", school: "Scuola Secondaria I Grado", defaultStopId: "stop-3", phone: "3333334455", status: "in_attesa", lastUpdate: "-", altStopId: null, altNote: "" },
-  { id: "ME-004", code: "ME-004", qrPayload: "", parentPin: "", name: "Matteo Ferri", school: "Scuola Primaria Marano Equo", defaultStopId: "stop-1", phone: "3334445566", status: "in_attesa", lastUpdate: "-", altStopId: null, altNote: "" }
-];
-
-const state = {
-  role: "genitori",
-  corsa: "andata",
-  corsaStato: "in_corso",
-  corsaTerminataAt: null,
-  bus: { lat: 41.9942, lng: 13.0165, mode: "off", updatedAt: null },
-  stops: [...DEFAULT_STOPS],
-  students: [...DEFAULT_STUDENTS],
-  selectedStudentCode: null,
-  autistaUnlocked: false,
-  comuneUnlocked: false
-};
-
-let parentMap = null;
-let busMarker = null;
-let stopsLayerGroup = null;
-let routePolyline = null;
-let studentStopMarker = null;
-
-let comuneMap = null;
-let comuneBusMarker = null;
-let comuneStopsLayer = null;
-let comuneRoutePolyline = null;
-
-let html5QrScanner = null;
-let scannerActive = false;
-let realGpsWatchId = null;
-let simIntervalId = null;
-let simRouteIndex = 0;
-
-function nowTime() {
-  return new Date().toLocaleTimeString("it-IT", { hour: "2-digit", minute: "2-digit", second: "2-digit" });
-}
-function getStopById(stopId) {
-  return state.stops.find((s) => s.id === stopId) || null;
-}
-function getStudentByCode(code) {
-  if (!code) return null;
-  const clean = code.trim().toUpperCase();
-  return state.students.find((s) => {
-    const c = String(s.code || "").toUpperCase();
-    const q = String(s.qrPayload || "").toUpperCase();
-    return c === clean || (q && q === clean);
-  }) || null;
-}
-function haversineKm(lat1, lon1, lat2, lon2) {
-  const R = 6371;
-  const toRad = (v) => (v * Math.PI) / 180;
-  const dLat = toRad(lat2 - lat1);
-  const dLon = toRad(lon2 - lon1);
-  const a = Math.sin(dLat / 2) * Math.sin(dLat / 2) + Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLon / 2) * Math.sin(dLon / 2);
-  return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
-}
-
-function generateRandomUniqueQrCode(existingCodes = []) {
-  const used = new Set((Array.isArray(existingCodes) ? existingCodes : []).map((c) => String(c || "").trim().toUpperCase()).filter(Boolean));
-  const alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
-  const randChunk = (len) => {
-    let out = "";
-    if (typeof crypto !== "undefined" && typeof crypto.getRandomValues === "function") {
-      const arr = new Uint32Array(len);
-      crypto.getRandomValues(arr);
-      for (let i = 0; i < len; i++) out += alphabet[arr[i] % alphabet.length];
-      return out;
-    }
-    for (let i = 0; i < len; i++) out += alphabet[Math.floor(Math.random() * alphabet.length)];
-    return out;
-  };
-  let candidate = "";
-  let attempts = 0;
-  do {
-    candidate = `${randChunk(4)}-${randChunk(4)}`;
-    attempts += 1;
-  } while (used.has(candidate) && attempts < 1000);
-  if (used.has(candidate)) candidate = `${Date.now().toString(36).toUpperCase()}-${randChunk(4)}`;
-  return candidate;
-}
-
-function ensureRandomQrCodesForAllStudents(forceNew = false) {
-  const assigned = new Set();
-  state.students.forEach((st) => {
-    if (!forceNew && st.qrPayload && !assigned.has(String(st.qrPayload).trim().toUpperCase())) {
-      st.qrPayload = String(st.qrPayload).trim().toUpperCase();
-      assigned.add(st.qrPayload);
-    } else {
-      const nextCode = generateRandomUniqueQrCode([...assigned, st.code]);
-      st.qrPayload = nextCode;
-      assigned.add(nextCode);
-    }
-  });
-}
-
-function getStudentQrPayload(student) {
-  if (!student) return "";
-  const used = state.students.filter((s) => s !== student && s.qrPayload).map((s) => String(s.qrPayload).trim().toUpperCase());
-  if (!student.qrPayload || used.includes(String(student.qrPayload).trim().toUpperCase())) {
-    student.qrPayload = generateRandomUniqueQrCode([...used, student.code]);
-  } else {
-    student.qrPayload = String(student.qrPayload).trim().toUpperCase();
-  }
-  return student.qrPayload;
-}
-
-function generateRandomParentPin() {
-  if (typeof crypto !== "undefined" && typeof crypto.getRandomValues === "function") {
-    const arr = new Uint32Array(1);
-    crypto.getRandomValues(arr);
-    return String(100000 + (arr[0] % 900000));
-  }
-  return String(Math.floor(100000 + Math.random() * 900000));
-}
-
-function ensureParentPinsForAllStudents(forceNew = false) {
-  state.students.forEach((st) => {
-    const cleanPin = String(st.parentPin || "").trim();
-    if (forceNew || !/^\d{4,8}$/.test(cleanPin)) {
-      st.parentPin = generateRandomParentPin();
-    } else {
-      st.parentPin = cleanPin;
-    }
-  });
-}
-
-function getStudentParentPin(student) {
-  if (!student) return "";
-  const cleanPin = String(student.parentPin || "").trim();
-  if (!/^\d{4,8}$/.test(cleanPin)) {
-    student.parentPin = generateRandomParentPin();
-  } else {
-    student.parentPin = cleanPin;
-  }
-  return student.parentPin;
-}
-
-function buildRunMemoryPayload() {
-  return {
-    savedAt: new Date().toISOString(),
-    dayKey: new Date().toISOString().slice(0, 10),
-    corsa: state.corsa,
-    corsaStato: state.corsaStato,
-    corsaTerminataAt: state.corsaTerminataAt,
-    bus: state.bus,
-    stops: state.stops,
-    students: state.students.map((st) => ({
-      code: st.code,
-      status: st.status,
-      altStopId: st.altStopId || null,
-      altNote: st.altNote || "",
-      lastUpdate: st.lastUpdate || "-",
-      qrPayload: st.qrPayload || "",
-      parentPin: st.parentPin || ""
-    }))
-  };
-}
-
-function saveLocalFallback() {
-  try {
-    if (state.corsaStato === "terminata") {
-      localStorage.removeItem(RUN_MEMORY_STORAGE_KEY);
-      return;
-    }
-    localStorage.setItem(RUN_MEMORY_STORAGE_KEY, JSON.stringify(buildRunMemoryPayload()));
   } catch (_) {}
 }
 
-function loadLocalFallback() {
+async function ensureFirebaseAlive(forceReconnect = false) {
+  if (fbReconnectInFlight) return;
+  fbReconnectInFlight = true;
   try {
-    const raw = localStorage.getItem(RUN_MEMORY_STORAGE_KEY);
-    if (!raw) return;
-    const saved = JSON.parse(raw);
-    if (!saved || typeof saved !== "object") return;
-    const todayKey = new Date().toISOString().slice(0, 10);
-    if (saved.dayKey && saved.dayKey !== todayKey) {
-      localStorage.removeItem(RUN_MEMORY_STORAGE_KEY);
+    if (navigator.onLine === false) {
+      setDbStatusUI("warn", "Offline · Ripristino automatico...");
+      setRtdbBadge(false, "⚡ RTDB: Offline");
       return;
     }
-    if (saved.corsaStato === "terminata") {
-      localStorage.removeItem(RUN_MEMORY_STORAGE_KEY);
-      return;
+    if (!firebaseReady || !db || (typeof firebase !== "undefined" && !firebase.apps.length)) {
+      initFirebase(true);
     }
-    if (saved.corsa) state.corsa = saved.corsa;
-    if (saved.corsaStato) state.corsaStato = saved.corsaStato;
-    if (saved.corsaTerminataAt !== undefined) state.corsaTerminataAt = saved.corsaTerminataAt || null;
-    if (saved.bus && typeof saved.bus === "object") {
-      state.bus = {
-        lat: Number(saved.bus.lat ?? state.bus.lat),
-        lng: Number(saved.bus.lng ?? state.bus.lng),
-        mode: saved.bus.mode || state.bus.mode || "off",
-        updatedAt: saved.bus.updatedAt || state.bus.updatedAt || null
-      };
+    if (!rtdb && firebaseReady) {
+      initRealtimeDatabaseSync();
     }
-    if (Array.isArray(saved.stops) && saved.stops.length) state.stops = saved.stops;
-    if (Array.isArray(saved.students) && saved.students.length) {
-      const byCode = new Map(saved.students.map((s) => [String(s.code || "").toUpperCase(), s]));
-      state.students = state.students.map((st) => {
-        const hit = byCode.get(String(st.code || "").toUpperCase());
-        if (!hit) return st;
-        return {
-          ...st,
-          status: hit.status || st.status || "in_attesa",
-          altStopId: hit.altStopId !== undefined ? hit.altStopId : st.altStopId,
-          altNote: hit.altNote !== undefined ? hit.altNote : st.altNote,
-          lastUpdate: hit.lastUpdate || st.lastUpdate || "-",
-          qrPayload: hit.qrPayload || st.qrPayload || "",
-          parentPin: hit.parentPin || st.parentPin || ""
-        };
-      });
-    }
-  } catch (_) {}
-}
-
-document.addEventListener("DOMContentLoaded", async () => {
-  loadLocalFallback();
-  loadAdminPinLocal();
-  loadDriverPinLocal();
-  ensureRandomQrCodesForAllStudents(false);
-  ensureParentPinsForAllStudents(false);
-  saveLocalFallback();
-  renderAll();
-  switchRole("genitori");
-
-  setTimeout(() => {
-    const txt = document.getElementById("db-text");
-    if (txt && txt.textContent.trim().toLowerCase().startsWith("connessione")) {
-      if (firebaseReady && db) {
-        setDbStatusUI("ok", `Realtime (${FIREBASE_CONFIG.projectId})`);
-      } else {
-        setDbStatusUI("warn", "Firebase in attesa / non connesso");
+    attachRtdbConnectionWatcher();
+    if (firebaseReady && db) {
+      try { await db.enableNetwork(); } catch (_) {}
+      if (!listenersStarted) startFirestoreListeners();
+      if (forceReconnect) {
+        stopAllFirebaseListeners();
+        initFirebase(true);
       }
+      setDbStatusUI("ok", `Realtime (${FIREBASE_CONFIG.projectId})`);
     }
-  }, 2000);
-
-  if (!firebaseReady) initFirebase(true);
-  if (firebaseReady && db) {
-    await seedFirestoreIfEmpty();
-    startFirestoreListeners();
-    initRealtimeDatabaseSync();
-    startFirebaseKeepAlive();
-    window.addEventListener("pagehide", () => saveLocalFallback());
-    window.addEventListener("beforeunload", () => saveLocalFallback());
+    if (rtdb) {
+      try {
+        rtdb.goOnline();
+        if (!rtdbListenersStarted) startRealtimeDatabaseListeners();
+      } catch (_) {}
+    }
+  } finally {
+    fbReconnectInFlight = false;
   }
-});
+}
 
-/* -------------------- SINCRONIZZAZIONE REALTIME -------------------- */
+async function forceConnectRealtimeNow(sourceLabel = "auto") {
+  const now = Date.now();
+  if (now - lastConnectionAttemptAt < 1200 && sourceLabel !== "manual") return;
+  lastConnectionAttemptAt = now;
+  await ensureFirebaseAlive(sourceLabel === "manual");
+  if (rtdb) {
+    try {
+      await rtdb.ref("scuolabus/ping").set({ from: sourceLabel, at: new Date().toISOString() });
+      setRtdbBadge(true, "⚡ RTDB: Connesso");
+    } catch (_) {}
+  }
+}
+
+function injectQuickReconnectButton() {
+  const statusBox = document.getElementById("db-status");
+  if (!statusBox || document.getElementById("btn-force-reconnect")) return;
+  const btn = document.createElement("button");
+  btn.type = "button";
+  btn.id = "btn-force-reconnect";
+  btn.title = "Forza connessione Realtime ora";
+  btn.textContent = "↻ Connetti";
+  btn.className = "ml-1 text-[11px] font-bold bg-amber-400 hover:bg-amber-300 text-slate-950 px-2 py-0.5 rounded-full transition cursor-pointer";
+  btn.addEventListener("click", (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    btn.textContent = "⏳...";
+    forceConnectRealtimeNow("manual").finally(() => {
+      setTimeout(() => { btn.textContent = "↻ Connetti"; }, 600);
+    });
+  });
+  statusBox.appendChild(btn);
+}
+
+/* -------------------- PERSISTENZA CORSA / BUS / ALUNNI -------------------- */
 async function persistCorsa(corsaVal, statoVal = "in_corso", terminataAtVal = null) {
   state.corsa = corsaVal;
   state.corsaStato = statoVal || "in_corso";
   state.corsaTerminataAt = terminataAtVal;
   saveLocalFallback();
+  saveRideSessionSnapshot();
   renderCorsaBanner();
   renderDriverViews();
   renderParentDashboard();
@@ -1226,7 +1299,7 @@ async function persistCorsa(corsaVal, statoVal = "in_corso", terminataAtVal = nu
   if (rtdb) {
     try { await rtdb.ref("scuolabus/corsa").set(payload); } catch (_) {}
   }
-  logRealtimeEvent(`Persistita corsa: ${corsaVal.toUpperCase()} (${state.corsaStato})`);
+  logRealtimeEvent(`Corsa: ${corsaVal.toUpperCase()} (${state.corsaStato})`);
 }
 
 async function terminaCorsaFirebase() {
@@ -1236,7 +1309,10 @@ async function terminaCorsaFirebase() {
   stopSimLoop();
   const endedAt = new Date().toISOString();
   await persistCorsa(state.corsa, "terminata", endedAt);
-  try { localStorage.removeItem(RUN_MEMORY_STORAGE_KEY); } catch (_) {}
+  try {
+    localStorage.removeItem(RUN_MEMORY_STORAGE_KEY);
+    localStorage.removeItem(RIDE_PERSISTENCE_KEY);
+  } catch (_) {}
   await persistBusLocation(state.bus.lat, state.bus.lng, "off");
   const closurePayload = {
     corsa: state.corsa,
@@ -1257,18 +1333,19 @@ async function terminaCorsaFirebase() {
 }
 
 async function persistBusLocation(lat, lng, mode) {
-  state.bus = { lat: Number(lat), lng: Number(lng), mode: mode || state.bus.mode || "off", updatedAt: new Date().toISOString() };
+  state.bus = {
+    lat: Number(lat),
+    lng: Number(lng),
+    mode: mode || state.bus.mode || "off",
+    updatedAt: new Date().toISOString()
+  };
   saveLocalFallback();
+  saveRideSessionSnapshot();
   renderDriverGpsStatus();
   updateMapAndETA();
   renderComuneViews();
 
-  if (!firebaseReady || !db) {
-    try { initFirebase(true); } catch (_) {}
-  }
-  if (!rtdb && firebaseReady) {
-    try { initRealtimeDatabaseSync(); } catch (_) {}
-  }
+  if (!firebaseReady || !db) initFirebase(true);
   if (firebaseReady && db) {
     try { await db.collection("bus").doc("live").set(state.bus, { merge: true }); }
     catch (err) { handleFirestoreError(err, "persistBusLocation"); }
@@ -1284,7 +1361,6 @@ async function persistStudentUpdate(code, patch) {
   state.students[idx] = { ...state.students[idx], ...patch, lastUpdate: patch.lastUpdate || nowTime() };
   saveLocalFallback();
   renderCorsaBanner();
-  renderParentDropdown();
   renderParentDashboard();
   renderDriverViews();
   renderComuneViews();
@@ -1301,73 +1377,47 @@ async function persistStudentUpdate(code, patch) {
 
 /* -------------------- NAVIGAZIONE RUOLI -------------------- */
 function switchRole(role) {
-  try {
-    const validRoles = ["genitori", "autista", "comune"];
-    const targetRole = validRoles.includes(role) ? role : "genitori";
-    state.role = targetRole;
-    document.querySelectorAll('section[id^="view-"]').forEach((sec) => {
-      const isMatch = sec.id === `view-${targetRole}`;
-      sec.classList.toggle("hidden", !isMatch);
-      sec.style.display = isMatch ? "" : "none";
-    });
-    validRoles.forEach((r) => {
-      const view = document.getElementById(`view-${r}`);
-      const tab = document.getElementById(`tab-${r}`);
-      if (view) {
-        const isMatch = r === targetRole;
-        view.classList.toggle("hidden", !isMatch);
-        view.style.display = isMatch ? "" : "none";
-      }
-      if (tab) {
-        tab.className = r === targetRole
-          ? "role-tab px-4 py-2 rounded-lg text-sm font-semibold transition flex items-center gap-2 whitespace-nowrap bg-amber-400 text-slate-950"
-          : "role-tab px-4 py-2 rounded-lg text-sm font-semibold transition flex items-center gap-2 whitespace-nowrap text-slate-300 hover:bg-slate-700";
-      }
-    });
-    if (targetRole !== "autista" && scannerActive) stopQRScanner();
-    if (targetRole === "autista") {
-      renderDriverGpsStatus();
-      renderDriverViews();
+  const validRoles = ["genitori", "autista", "comune"];
+  const targetRole = validRoles.includes(role) ? role : "genitori";
+  state.role = targetRole;
+  saveRideSessionSnapshot();
+
+  validRoles.forEach((r) => {
+    const view = document.getElementById(`view-${r}`);
+    const tab = document.getElementById(`tab-${r}`);
+    if (view) {
+      const isMatch = r === targetRole;
+      view.classList.toggle("hidden", !isMatch);
+      view.style.display = isMatch ? "" : "none";
     }
-    if (targetRole === "comune") {
-      loadAdminPinLocal();
-      if (state.comuneUnlocked) {
-        document.getElementById("comune-lock")?.classList.add("hidden");
-        document.getElementById("comune-panel")?.classList.remove("hidden");
-        setTimeout(() => { ensureComuneMap(); updateComuneMapAndStats(); }, 80);
-      } else {
-        document.getElementById("comune-lock")?.classList.remove("hidden");
-        document.getElementById("comune-panel")?.classList.add("hidden");
-      }
-      renderStopSelects();
-      renderComuneViews();
+    if (tab) {
+      tab.className = r === targetRole
+        ? "role-tab px-4 py-2 rounded-lg text-sm font-semibold transition flex items-center gap-2 whitespace-nowrap bg-amber-400 text-slate-950"
+        : "role-tab px-4 py-2 rounded-lg text-sm font-semibold transition flex items-center gap-2 whitespace-nowrap text-slate-300 hover:bg-slate-700";
     }
-    if (targetRole === "genitori" && state.selectedStudentCode) {
-      setTimeout(() => { ensureParentMap(); updateMapAndETA(); }, 80);
+  });
+
+  if (targetRole !== "autista" && scannerActive) stopQRScanner();
+  if (targetRole === "autista") {
+    renderDriverGpsStatus();
+    renderDriverViews();
+  } else if (targetRole === "comune") {
+    loadAdminPinLocal();
+    if (state.comuneUnlocked) {
+      document.getElementById("comune-lock")?.classList.add("hidden");
+      document.getElementById("comune-panel")?.classList.remove("hidden");
+      setTimeout(() => { ensureComuneMap(); updateComuneMapAndStats(); }, 80);
+    } else {
+      document.getElementById("comune-lock")?.classList.remove("hidden");
+      document.getElementById("comune-panel")?.classList.add("hidden");
     }
-  } catch (err) {
-    console.warn("Errore switchRole:", err);
+    renderStopSelects();
+    renderComuneViews();
+  } else if (targetRole === "genitori" && state.selectedStudentCode) {
+    setTimeout(() => { ensureParentMap(); updateMapAndETA(); }, 80);
   }
 }
 
-document.addEventListener("click", (e) => {
-  const btn = e.target.closest("#tab-genitori, #tab-autista, #tab-comune");
-  if (!btn) return;
-  const roleMap = { "tab-genitori": "genitori", "tab-autista": "autista", "tab-comune": "comune" };
-  if (roleMap[btn.id]) switchRole(roleMap[btn.id]);
-});
-
-function renderAll() {
-  renderCorsaBanner();
-  renderParentDropdown();
-  renderStopSelects();
-  renderParentDashboard();
-  renderDriverGpsStatus();
-  renderDriverViews();
-  renderComuneViews();
-}
-
-/* -------------------- BANNER CORSA ATTIVA -------------------- */
 function renderCorsaBanner() {
   const iconEl = document.getElementById("corsa-icon");
   const labelEl = document.getElementById("corsa-label");
@@ -1382,13 +1432,10 @@ function renderCorsaBanner() {
   if (iconEl) iconEl.textContent = isRitorno ? "🌇" : "🌅";
   if (labelEl) labelEl.textContent = isRitorno ? "Ritorno – Pomeriggio" : "Andata – Mattina";
   if (statusBadge) {
-    if (isTerminata) {
-      statusBadge.textContent = "CORSA TERMINATA";
-      statusBadge.className = "text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-rose-100 text-rose-800";
-    } else {
-      statusBadge.textContent = "IN CORSO";
-      statusBadge.className = "text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800";
-    }
+    statusBadge.textContent = isTerminata ? "CORSA TERMINATA" : "IN CORSO";
+    statusBadge.className = isTerminata
+      ? "text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-rose-100 text-rose-800"
+      : "text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800";
   }
   if (btnComuneEnd) {
     btnComuneEnd.disabled = isTerminata;
@@ -1404,18 +1451,20 @@ function renderCorsaBanner() {
   if (regEl) regEl.textContent = String(reg);
 }
 
-/* -------------------- 1. AREA GENITORI -------------------- */
+/* -------------------- AREA GENITORI -------------------- */
 function showParentLoginError(msg) {
   const errEl = document.getElementById("parent-login-error");
-  if (!errEl) { alert(msg); return; }
+  if (!errEl) return;
   errEl.textContent = msg;
   errEl.classList.remove("hidden");
 }
+
 function clearParentLoginError() {
   const errEl = document.getElementById("parent-login-error");
-  if (errEl) { errEl.textContent = ""; errEl.classList.add("hidden"); }
+  if (!errEl) return;
+  errEl.textContent = "";
+  errEl.classList.add("hidden");
 }
-function renderParentDropdown() {}
 
 function loginParent(forcedCode) {
   const inputVal = document.getElementById("parent-code-input")?.value || "";
@@ -1449,8 +1498,7 @@ function loginParent(forcedCode) {
   }
   clearParentLoginError();
   state.selectedStudentCode = student.code;
-  const codeInput = document.getElementById("parent-code-input");
-  if (codeInput) codeInput.value = student.code;
+  saveRideSessionSnapshot();
   renderParentDashboard();
   setTimeout(() => { ensureParentMap(); updateMapAndETA(); }, 80);
 }
@@ -1458,28 +1506,27 @@ function loginParent(forcedCode) {
 function renderStopSelects() {
   const altSelect = document.getElementById("p-alt-stop-select");
   const newStStopSelect = document.getElementById("new-st-stop");
-  if (altSelect) {
-    const prev = altSelect.value;
-    altSelect.innerHTML = `<option value="">-- Seleziona fermata ufficiale --</option>`;
+  [altSelect, newStStopSelect].forEach((sel, i) => {
+    if (!sel) return;
+    const prev = sel.value;
+    sel.innerHTML = i === 0
+      ? `<option value="">-- Seleziona fermata ufficiale --</option>`
+      : `<option value="">-- Fermata abituale --</option>`;
     state.stops.forEach((stop) => {
       const opt = document.createElement("option");
       opt.value = stop.id;
       opt.textContent = `${stop.name} (${stop.time})`;
-      altSelect.appendChild(opt);
+      sel.appendChild(opt);
     });
-    if (prev) altSelect.value = prev;
-  }
-  if (newStStopSelect) {
-    const prev = newStStopSelect.value;
-    newStStopSelect.innerHTML = `<option value="">-- Fermata abituale --</option>`;
-    state.stops.forEach((stop) => {
-      const opt = document.createElement("option");
-      opt.value = stop.id;
-      opt.textContent = `${stop.name} (${stop.time})`;
-      newStStopSelect.appendChild(opt);
-    });
-    if (prev) newStStopSelect.value = prev;
-  }
+    if (prev) sel.value = prev;
+  });
+}
+
+function renderParentQRCode(qrValue) {
+  const container = document.getElementById("p-qrcode");
+  if (!container || typeof QRCode === "undefined") return;
+  container.innerHTML = "";
+  new QRCode(container, { text: String(qrValue || ""), width: 110, height: 110, correctLevel: QRCode.CorrectLevel.M });
 }
 
 function renderParentDashboard() {
@@ -1507,12 +1554,12 @@ function renderParentDashboard() {
     altRow.classList.remove("hidden");
     altRow.classList.add("flex");
     altVal.textContent = `${altStop.name} (${altStop.time})${student.altNote ? " – " + student.altNote : ""}`;
-    if (btnCancelAlt) btnCancelAlt.classList.remove("hidden");
+    btnCancelAlt?.classList.remove("hidden");
   } else {
     altRow.classList.add("hidden");
     altRow.classList.remove("flex");
     if (altVal) altVal.textContent = "";
-    if (btnCancelAlt) btnCancelAlt.classList.add("hidden");
+    btnCancelAlt?.classList.add("hidden");
   }
 
   const statusEl = document.getElementById("p-status");
@@ -1532,13 +1579,6 @@ function renderParentDashboard() {
   if (timeEl) timeEl.textContent = student.lastUpdate || "-";
   renderParentQRCode(getStudentQrPayload(student));
   updateMapAndETA();
-}
-
-function renderParentQRCode(qrValue) {
-  const container = document.getElementById("p-qrcode");
-  if (!container || typeof QRCode === "undefined") return;
-  container.innerHTML = "";
-  new QRCode(container, { text: String(qrValue || ""), width: 110, height: 110, correctLevel: QRCode.CorrectLevel.M });
 }
 
 async function sendExceptionalStop() {
@@ -1566,11 +1606,7 @@ async function cancelExceptionalStop() {
   await persistStudentUpdate(code, { altStopId: null, altNote: "", lastUpdate: nowTime() });
 }
 
-/* -------------------- MAPPE LEAFLET (GENITORI & COMUNE) -------------------- */
-let currentTileLayer = null;
-let fallbackTileLayer = null;
-let currentTileMode = "voyager";
-
+/* -------------------- MAPPE & STRADE & AVVISO 500M -------------------- */
 function updateMapTileStatus(msg) {
   const el = document.getElementById("map-tile-status");
   if (el && msg) el.textContent = msg;
@@ -1603,7 +1639,7 @@ function attachTileLayerDiagnostics(layer, modeLabel) {
   layer.on("tileerror", () => {
     errorTiles += 1;
     if (loadedTiles === 0 && errorTiles >= 2) {
-      updateMapTileStatus(`Blocco/errore tasselli ${modeLabel}`);
+      updateMapTileStatus(`Fallback tasselli ${modeLabel}`);
       if (!fallbackTileLayer && parentMap) {
         const altMode = modeLabel === "OSM" ? "voyager" : "osm";
         fallbackTileLayer = createMapTileLayer(altMode);
@@ -1643,7 +1679,6 @@ function ensureParentMap() {
     attachTileLayerDiagnostics(currentTileLayer, currentTileMode.toUpperCase());
     currentTileLayer.addTo(parentMap);
     currentTileLayer.bringToBack();
-
     stopsLayerGroup = L.layerGroup().addTo(parentMap);
     routePolyline = L.polyline([], { color: "#f59e0b", weight: 4, dashArray: "6, 6" }).addTo(parentMap);
     const busIcon = L.divIcon({
@@ -1686,6 +1721,13 @@ function focusComuneMapOnBus() {
   }
 }
 
+function formatGpsFixTimeLabel(updatedAtIso, mode) {
+  if (!updatedAtIso && (!mode || mode === "off")) return "In attesa di segnale";
+  const parsedDate = updatedAtIso ? new Date(updatedAtIso) : new Date();
+  const safeDate = Number.isNaN(parsedDate.getTime()) ? new Date() : parsedDate;
+  return safeDate.toLocaleTimeString("it-IT", { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+}
+
 function updateComuneMapAndStats() {
   if (!state.comuneUnlocked) return;
   ensureComuneMap();
@@ -1700,18 +1742,14 @@ function updateComuneMapAndStats() {
     const coords = [];
     state.stops.forEach((stop, idx) => {
       coords.push([stop.lat, stop.lng]);
-      const circle = L.circleMarker([stop.lat, stop.lng], {
-        radius: 6,
-        color: "#0f172a",
-        weight: 2,
-        fillColor: "#34d399",
-        fillOpacity: 0.9
-      }).bindPopup(`<strong>${idx + 1}. ${stop.name}</strong><br/>Orario: ${stop.time}`);
-      comuneStopsLayer.addLayer(circle);
+      comuneStopsLayer.addLayer(
+        L.circleMarker([stop.lat, stop.lng], {
+          radius: 6, color: "#0f172a", weight: 2, fillColor: "#34d399", fillOpacity: 0.9
+        }).bindPopup(`<strong>${idx + 1}. ${stop.name}</strong><br/>Orario: ${stop.time}`)
+      );
     });
     comuneRoutePolyline.setLatLngs(coords);
   }
-
   const modeBadge = document.getElementById("comune-live-bus-mode");
   if (modeBadge) {
     if (state.bus.mode === "gps") {
@@ -1725,29 +1763,19 @@ function updateComuneMapAndStats() {
       modeBadge.className = "text-xs font-bold px-3 py-1 rounded-full bg-slate-100 text-slate-700";
     }
   }
-
   const coordsEl = document.getElementById("comune-bus-coords");
   if (coordsEl) coordsEl.textContent = `${lat.toFixed(6)}, ${lng.toFixed(6)}`;
-
   const streetEl = document.getElementById("comune-bus-street");
   if (streetEl) streetEl.textContent = currentBusStreetLabel || "Marano Equo (RM)";
-
   const fixEl = document.getElementById("comune-bus-fix");
   if (fixEl) fixEl.textContent = formatGpsFixTimeLabel(state.bus.updatedAt, state.bus.mode);
-
-  const onboard = state.students.filter((s) => s.status === "a_bordo").length;
-  const alighted = state.students.filter((s) => s.status === "sceso").length;
-  const waiting = state.students.filter((s) => !s.status || s.status === "in_attesa").length;
-
   const obEl = document.getElementById("comune-stat-onboard");
   const alEl = document.getElementById("comune-stat-alighted");
   const waEl = document.getElementById("comune-stat-waiting");
-  if (obEl) obEl.textContent = String(onboard);
-  if (alEl) alEl.textContent = String(alighted);
-  if (waEl) waEl.textContent = String(waiting);
+  if (obEl) obEl.textContent = String(state.students.filter((s) => s.status === "a_bordo").length);
+  if (alEl) alEl.textContent = String(state.students.filter((s) => s.status === "sceso").length);
+  if (waEl) waEl.textContent = String(state.students.filter((s) => !s.status || s.status === "in_attesa").length);
 }
-
-let proximityAlertTriggeredKey = null;
 
 function playProximityBeep() {
   try {
@@ -1774,14 +1802,7 @@ async function requestParentProximityNotificationPermission() {
   }
   try {
     const perm = await Notification.requestPermission();
-    if (perm === "granted") {
-      if (statusEl) statusEl.textContent = "Notifiche OK";
-      new Notification("Scuolabus Marano Equo", {
-        body: "Avviso 500m attivato: ti informeremo quando lo scuolabus si avvicina alla fermata scelta."
-      });
-    } else if (statusEl) {
-      statusEl.textContent = "Solo in-app";
-    }
+    if (statusEl) statusEl.textContent = perm === "granted" ? "Notifiche OK" : "Solo in-app";
   } catch (_) {
     if (statusEl) statusEl.textContent = "Solo in-app";
   }
@@ -1797,7 +1818,7 @@ function resetProximityAlertTrigger() {
     statusEl.textContent = "In attesa (<500m)";
     statusEl.className = "text-[11px] font-bold px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800";
   }
-  if (msgEl) msgEl.textContent = "Avviso ripristinato: suonerà e comparirà non appena il bus sarà a 500 m o meno dalla fermata.";
+  if (msgEl) msgEl.textContent = "Avviso ripristinato: scatterà appena il bus sarà a 500 m o meno dalla fermata.";
 }
 
 function evaluateProximity500mAlert(student, targetStop, distMeters) {
@@ -1805,7 +1826,6 @@ function evaluateProximity500mAlert(student, targetStop, distMeters) {
   const msgEl = document.getElementById("p-prox-message");
   const statusEl = document.getElementById("p-prox-status");
   if (!box || !msgEl || !statusEl || !targetStop) return;
-
   const hasLiveSource = state.bus && (state.bus.mode === "gps" || state.bus.mode === "sim" || Boolean(state.bus.updatedAt));
   if (!hasLiveSource) {
     box.className = "bg-slate-50 border border-slate-200 rounded-xl p-3.5 space-y-2 transition";
@@ -1814,25 +1834,15 @@ function evaluateProximity500mAlert(student, targetStop, distMeters) {
     msgEl.textContent = `Fermata monitorata: ${targetStop.name} (soglia avviso: 500 m).`;
     return;
   }
-
   if (distMeters <= 500) {
     box.className = "bg-amber-100 border-2 border-amber-500 rounded-xl p-3.5 space-y-2 transition shadow-sm";
     statusEl.textContent = `ENTRO 500m (${distMeters}m)`;
     statusEl.className = "text-[11px] font-extrabold px-2 py-0.5 rounded-full bg-amber-500 text-slate-950";
-    const childLabel = student ? `${student.name} – ` : "";
-    msgEl.textContent = `🚨 ${childLabel}Lo scuolabus è a ${distMeters} metri dalla fermata "${targetStop.name}"!`;
-
+    msgEl.textContent = `🚨 ${student ? student.name + " – " : ""}Lo scuolabus è a ${distMeters} metri dalla fermata "${targetStop.name}"!`;
     const alertKey = `${student ? student.code : "all"}:${targetStop.id}:${state.corsa}`;
     if (proximityAlertTriggeredKey !== alertKey) {
       proximityAlertTriggeredKey = alertKey;
       playProximityBeep();
-      if ("Notification" in window && Notification.permission === "granted") {
-        try {
-          new Notification("Scuolabus a meno di 500 metri", {
-            body: `${childLabel}Il bus è a ${distMeters} m dalla fermata ${targetStop.name}.`
-          });
-        } catch (_) {}
-      }
     }
   } else {
     box.className = "bg-emerald-50 border border-emerald-200 rounded-xl p-3.5 space-y-2 transition";
@@ -1842,27 +1852,11 @@ function evaluateProximity500mAlert(student, targetStop, distMeters) {
   }
 }
 
-let lastGeocodedCoordKey = "";
-let currentBusStreetLabel = "Piazza Vittorio Emanuele, Marano Equo";
-let reverseGeocodeTimer = null;
-
 function formatStreetLabel(rawLabel) {
   if (!rawLabel) return "Marano Equo (RM)";
   const parts = String(rawLabel).split(",").map((p) => p.trim()).filter(Boolean);
-  if (!parts.length) return "Marano Equo (RM)";
-  const filtered = parts.filter((p) => !/^\d{5}$/.test(p) && p.toLowerCase() !== "italia" && p.toLowerCase() !== "lazio" && p.toLowerCase() !== "città metropolitana di roma capitale");
-  return filtered.slice(0, 2).join(", ") || parts[0];
-}
-
-function findNearestKnownStreet(lat, lng) {
-  if (!Array.isArray(MARANO_KNOWN_STREETS) || !MARANO_KNOWN_STREETS.length) return null;
-  let best = null;
-  let bestMeters = Infinity;
-  MARANO_KNOWN_STREETS.forEach((st) => {
-    const dMeters = Math.round(haversineKm(lat, lng, st.lat, st.lng) * 1000);
-    if (dMeters < bestMeters) { bestMeters = dMeters; best = st; }
-  });
-  return best ? { street: best.label, meters: bestMeters } : null;
+  const filtered = parts.filter((p) => !/^\d{5}$/.test(p) && !["italia", "lazio", "città metropolitana di roma capitale"].includes(p.toLowerCase()));
+  return filtered.slice(0, 2).join(", ") || parts[0] || "Marano Equo (RM)";
 }
 
 function applyBusStreetUI(streetText) {
@@ -1875,29 +1869,126 @@ function applyBusStreetUI(streetText) {
   if (cEl) cEl.textContent = currentBusStreetLabel;
 }
 
-async function resolveBusStreetName(lat, lng) {
+/* -------------------- AGGANCIO STRADALE (SNAP-TO-ROAD OSRM + FILTRO GPS) -------------------- */
+const gpsFixBuffer = [];
+const roadSnapCache = new Map();
+const roadRouteGeometryCache = new Map();
+
+function pushFilteredGpsSample(rawLat, rawLng, accuracyM, speedMs) {
+  const nowMs = Date.now();
+  const acc = (typeof accuracyM === "number" && !Number.isNaN(accuracyM) && accuracyM > 0) ? accuracyM : 25;
+  gpsFixBuffer.push({ lat: rawLat, lng: rawLng, acc, speedMs: speedMs ?? null, ts: nowMs });
+  while (gpsFixBuffer.length > 5 || (gpsFixBuffer.length > 1 && nowMs - gpsFixBuffer[0].ts > 12000)) {
+    gpsFixBuffer.shift();
+  }
+  const goodSamples = gpsFixBuffer.filter((s) => s.acc <= 85);
+  const pool = goodSamples.length ? goodSamples : gpsFixBuffer;
+
+  let sumW = 0;
+  let sumLat = 0;
+  let sumLng = 0;
+  pool.forEach((s, i) => {
+    const recencyBoost = 1 + (i * 0.25);
+    const w = recencyBoost / Math.max(9, s.acc * s.acc);
+    sumW += w;
+    sumLat += s.lat * w;
+    sumLng += s.lng * w;
+  });
+  return {
+    lat: Number((sumLat / sumW).toFixed(6)),
+    lng: Number((sumLng / sumW).toFixed(6)),
+    acc
+  };
+}
+
+async function snapPointToNearestRoad(lat, lng, bearingDeg = null) {
+  const key = `${Number(lat).toFixed(5)},${Number(lng).toFixed(5)}`;
+  if (roadSnapCache.has(key)) {
+    return roadSnapCache.get(key);
+  }
+  try {
+    const bearingParam = (typeof bearingDeg === "number" && !Number.isNaN(bearingDeg))
+      ? `&bearings=${Math.round((bearingDeg + 360) % 360)},45`
+      : "";
+    const url = `https://router.project-osrm.org/nearest/v1/driving/${encodeURIComponent(lng)},${encodeURIComponent(lat)}?number=1${bearingParam}`;
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 2200);
+    const resp = await fetch(url, { signal: controller.signal, headers: { Accept: "application/json" } });
+    clearTimeout(timer);
+    if (resp.ok) {
+      const data = await resp.json();
+      const wp = data?.waypoints?.[0];
+      if (wp && Array.isArray(wp.location) && wp.location.length >= 2) {
+        const snappedLng = Number(wp.location[0]);
+        const snappedLat = Number(wp.location[1]);
+        const distFromRoadM = Number(wp.distance ?? 0);
+        if (!Number.isNaN(snappedLat) && !Number.isNaN(snappedLng) && distFromRoadM <= 65) {
+          const result = {
+            lat: Number(snappedLat.toFixed(6)),
+            lng: Number(snappedLng.toFixed(6)),
+            roadName: (wp.name || "").trim(),
+            snapDistanceM: Math.round(distFromRoadM),
+            snapped: true
+          };
+          roadSnapCache.set(key, result);
+          if (roadSnapCache.size > 150) {
+            const firstKey = roadSnapCache.keys().next().value;
+            roadSnapCache.delete(firstKey);
+          }
+          return result;
+        }
+      }
+    }
+  } catch (_) {}
+  return { lat: Number(lat), lng: Number(lng), roadName: "", snapDistanceM: null, snapped: false };
+}
+
+async function fetchRoadRouteCoordinates(stopsList) {
+  if (!Array.isArray(stopsList) || stopsList.length < 2) return null;
+  const sig = stopsList.map((s) => `${Number(s.lat).toFixed(5)},${Number(s.lng).toFixed(5)}`).join(";");
+  if (roadRouteGeometryCache.has(sig)) return roadRouteGeometryCache.get(sig);
+  try {
+    const coordStr = stopsList.map((s) => `${Number(s.lng).toFixed(6)},${Number(s.lat).toFixed(6)}`).join(";");
+    const url = `https://router.project-osrm.org/route/v1/driving/${coordStr}?overview=full&geometries=geojson&steps=false`;
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 3000);
+    const resp = await fetch(url, { signal: controller.signal, headers: { Accept: "application/json" } });
+    clearTimeout(timer);
+    if (resp.ok) {
+      const data = await resp.json();
+      const coords = data?.routes?.[0]?.geometry?.coordinates;
+      if (Array.isArray(coords) && coords.length >= 2) {
+        const latLngs = coords.map(([lo, la]) => [Number(la.toFixed(6)), Number(lo.toFixed(6))]);
+        roadRouteGeometryCache.set(sig, latLngs);
+        return latLngs;
+      }
+    }
+  } catch (_) {}
+  return null;
+}
+
+async function resolveBusStreetName(lat, lng, hintedRoadName = "") {
   const numLat = Number(lat);
   const numLng = Number(lng);
   if (Number.isNaN(numLat) || Number.isNaN(numLng)) return;
 
-  const nearestStop = state.stops.reduce((acc, s) => {
-    const m = Math.round(haversineKm(numLat, numLng, s.lat, s.lng) * 1000);
-    return (!acc || m < acc.meters) ? { stop: s, meters: m } : acc;
-  }, null);
-
-  const nearestKnown = findNearestKnownStreet(numLat, numLng);
-  if (nearestStop && nearestStop.meters <= 45) {
-    applyBusStreetUI(`${nearestStop.stop.name} (Marano Equo)`);
-  } else if (nearestKnown && nearestKnown.meters <= 180) {
-    applyBusStreetUI(nearestKnown.street);
+  if (hintedRoadName && hintedRoadName.length > 1) {
+    applyBusStreetUI(`${hintedRoadName}, Marano Equo`);
   } else {
-    applyBusStreetUI(nearestKnown ? `Pressi ${nearestKnown.street}` : "Marano Equo (RM)");
+    let nearestKnown = null;
+    let bestMeters = Infinity;
+    MARANO_KNOWN_STREETS.forEach((st) => {
+      const m = Math.round(haversineKm(numLat, numLng, st.lat, st.lng) * 1000);
+      if (m < bestMeters) { bestMeters = m; nearestKnown = st; }
+    });
+    if (nearestKnown && bestMeters <= 350) {
+      applyBusStreetUI(nearestKnown.label);
+    }
   }
 
-  const coordKey = `${numLat.toFixed(6)},${numLng.toFixed(6)}`;
-  if (coordKey === lastGeocodedCoordKey && !reverseGeocodeTimer) return;
+  const coordKey = `${numLat.toFixed(5)},${numLng.toFixed(5)}`;
+  if (coordKey === lastGeocodedCoordKey) return;
   lastGeocodedCoordKey = coordKey;
-
   if (reverseGeocodeTimer) clearTimeout(reverseGeocodeTimer);
   reverseGeocodeTimer = setTimeout(async () => {
     try {
@@ -1906,28 +1997,42 @@ async function resolveBusStreetName(lat, lng) {
       if (!resp.ok) return;
       const data = await resp.json();
       const addr = data?.address || {};
-      const road = addr.road || addr.pedestrian || addr.footway || addr.path || addr.cycleway || addr.neighbourhood || addr.suburb || addr.hamlet || addr.village;
+      const road = addr.road || addr.pedestrian || addr.footway || addr.residential || addr.neighbourhood || addr.village;
+      const house = addr.house_number ? ` ${addr.house_number}` : "";
       const town = addr.town || addr.city || addr.municipality || "Marano Equo";
-      if (road && !String(road).toLowerCase().includes("unnamed")) {
-        applyBusStreetUI(`${road}, ${town}`);
-      } else if (data?.display_name) {
-        applyBusStreetUI(formatStreetLabel(data.display_name));
-      }
+      if (road) applyBusStreetUI(`${road}${house}, ${town}`);
+      else if (data?.display_name) applyBusStreetUI(formatStreetLabel(data.display_name));
     } catch (_) {}
-  }, 250);
+  }, 200);
+}
+
+async function refreshRoadPolylinesOnMaps() {
+  const fallbackCoords = state.stops.map((s) => [Number(s.lat), Number(s.lng)]);
+  const roadCoords = await fetchRoadRouteCoordinates(state.stops);
+  const finalCoords = (roadCoords && roadCoords.length >= 2) ? roadCoords : fallbackCoords;
+
+  if (routePolyline) {
+    routePolyline.setLatLngs(finalCoords);
+    routePolyline.setStyle({ dashArray: roadCoords ? null : "6, 6", color: roadCoords ? "#d97706" : "#f59e0b", weight: roadCoords ? 5 : 4 });
+  }
+  if (comuneRoutePolyline) {
+    comuneRoutePolyline.setLatLngs(finalCoords);
+    comuneRoutePolyline.setStyle({ dashArray: roadCoords ? null : "6, 6", color: roadCoords ? "#0f172a" : "#334155", weight: roadCoords ? 4.5 : 3.5 });
+  }
+  return finalCoords;
 }
 
 function updateMapAndETA() {
-  resolveBusStreetName(state.bus.lat, state.bus.lng);
+  resolveBusStreetName(state.bus.lat, state.bus.lng, state.bus.roadName || "");
   const badge = document.getElementById("bus-live-badge");
   const etaEl = document.getElementById("p-eta");
   const distEl = document.getElementById("p-dist");
   if (badge) {
     if (state.bus.mode === "gps") {
-      badge.textContent = "GPS Reale Attivo";
+      badge.textContent = state.bus.snapped ? "GPS Stradale Live" : "GPS Reale Attivo";
       badge.className = "text-xs font-semibold bg-emerald-100 text-emerald-800 px-3 py-1 rounded-full";
     } else if (state.bus.mode === "sim") {
-      badge.textContent = "Simulazione Percorso Attiva";
+      badge.textContent = "Simulazione su Strada";
       badge.className = "text-xs font-semibold bg-amber-100 text-amber-900 px-3 py-1 rounded-full";
     } else {
       badge.textContent = "GPS in attesa";
@@ -1940,15 +2045,14 @@ function updateMapAndETA() {
   }
   if (stopsLayerGroup && routePolyline) {
     stopsLayerGroup.clearLayers();
-    const coords = [];
     state.stops.forEach((stop, idx) => {
-      coords.push([stop.lat, stop.lng]);
-      const circle = L.circleMarker([stop.lat, stop.lng], {
-        radius: 7, color: "#0f172a", weight: 2, fillColor: "#fbbf24", fillOpacity: 0.95
-      }).bindPopup(`<strong>${idx + 1}. ${stop.name}</strong><br/>Orario: ${stop.time}`);
-      stopsLayerGroup.addLayer(circle);
+      stopsLayerGroup.addLayer(
+        L.circleMarker([stop.lat, stop.lng], {
+          radius: 7, color: "#0f172a", weight: 2, fillColor: "#fbbf24", fillOpacity: 0.95
+        }).bindPopup(`<strong>${idx + 1}. ${stop.name}</strong><br/>Orario: ${stop.time}`)
+      );
     });
-    routePolyline.setLatLngs(coords);
+    refreshRoadPolylinesOnMaps();
   }
   const student = getStudentByCode(state.selectedStudentCode);
   const targetStop = student ? getStopById(student.altStopId || student.defaultStopId) : state.stops[0] || null;
@@ -1963,41 +2067,31 @@ function updateMapAndETA() {
     studentStopMarker.bindPopup(`Fermata alunno: <strong>${targetStop.name}</strong>`);
   }
   if (!targetStop || !etaEl || !distEl) return;
-  const distKm = haversineKm(state.bus.lat, state.bus.lng, targetStop.lat, targetStop.lng);
-  const distMeters = Math.round(distKm * 1000);
-  const avgSpeedKmH = 22;
-  const etaMin = Math.max(1, Math.round((distKm / avgSpeedKmH) * 60));
+  const airKm = haversineKm(state.bus.lat, state.bus.lng, targetStop.lat, targetStop.lng);
+  const roadKm = airKm * 1.25;
+  const distMeters = Math.round(roadKm * 1000);
+  const etaMin = Math.max(1, Math.round((roadKm / 24) * 60));
   const pFixEl = document.getElementById("p-gps-last-fix");
   if (pFixEl) pFixEl.textContent = `🕒 Ultimo fix GPS: ${formatGpsFixTimeLabel(state.bus.updatedAt, state.bus.mode)}`;
-  if (distKm < 0.05) {
+  if (roadKm < 0.06) {
     etaEl.textContent = "In arrivo / Alla fermata";
     distEl.textContent = `Fermata: ${targetStop.name} (${distMeters} m)`;
   } else {
     etaEl.textContent = `Circa ${etaMin} min`;
-    distEl.textContent = `Fermata: ${targetStop.name} · Distanza: ${distKm.toFixed(2)} km (${distMeters} m)`;
+    distEl.textContent = `Fermata: ${targetStop.name} · Percorso stradale: ~${roadKm.toFixed(2)} km (${distMeters} m)`;
   }
   evaluateProximity500mAlert(student, targetStop, distMeters);
 }
 
-/* -------------------- 2. AREA AUTISTA: GPS & SIMULAZIONE -------------------- */
-function formatGpsFixTimeLabel(updatedAtIso, mode) {
-  if (!updatedAtIso && (!mode || mode === "off")) return "In attesa di segnale";
-  const parsedDate = updatedAtIso ? new Date(updatedAtIso) : new Date();
-  const safeDate = Number.isNaN(parsedDate.getTime()) ? new Date() : parsedDate;
-  return safeDate.toLocaleTimeString("it-IT", { hour: "2-digit", minute: "2-digit", second: "2-digit" });
-}
-
-let lastRealGpsAccuracyM = null;
-let lastRealGpsSpeedKmh = null;
-let realGpsStatusText = "In attesa di avvio";
-
+/* -------------------- AREA AUTISTA -------------------- */
 function setRealGpsDetailUI(msg) {
   realGpsStatusText = msg;
   const el = document.getElementById("driver-gps-detail");
   if (!el) return;
-  const accPart = typeof lastRealGpsAccuracyM === "number" && !Number.isNaN(lastRealGpsAccuracyM) ? ` · Precisione: ±${Math.round(lastRealGpsAccuracyM)} m` : "";
+  const accPart = typeof lastRealGpsAccuracyM === "number" && !Number.isNaN(lastRealGpsAccuracyM) ? ` · Precisione GPS: ±${Math.round(lastRealGpsAccuracyM)} m` : "";
+  const snapPart = state.bus?.snapped ? " · Agganciato a carreggiata" : "";
   const spdPart = typeof lastRealGpsSpeedKmh === "number" && !Number.isNaN(lastRealGpsSpeedKmh) && lastRealGpsSpeedKmh > 0.5 ? ` · Velocità: ${lastRealGpsSpeedKmh.toFixed(1)} km/h` : "";
-  el.textContent = `📡 ${realGpsStatusText}${accPart}${spdPart}`;
+  el.textContent = `📡 ${realGpsStatusText}${accPart}${snapPart}${spdPart}`;
 }
 
 function renderDriverGpsStatus() {
@@ -2006,10 +2100,10 @@ function renderDriverGpsStatus() {
   const fixBox = document.getElementById("driver-gps-last-fix");
   if (stateBadge) {
     if (state.bus.mode === "gps") {
-      stateBadge.textContent = "GPS REALE";
+      stateBadge.textContent = state.bus.snapped ? "GPS STRADALE" : "GPS REALE";
       stateBadge.className = "text-xs font-bold px-2.5 py-1 rounded-full bg-emerald-100 text-emerald-800";
     } else if (state.bus.mode === "sim") {
-      stateBadge.textContent = "SIMULAZIONE";
+      stateBadge.textContent = "SIMULAZIONE STRADA";
       stateBadge.className = "text-xs font-bold px-2.5 py-1 rounded-full bg-amber-100 text-amber-900";
     } else {
       stateBadge.textContent = "SPENTO";
@@ -2018,153 +2112,135 @@ function renderDriverGpsStatus() {
   }
   if (coordsBox) coordsBox.textContent = `Lat: ${Number(state.bus.lat).toFixed(6)} · Lng: ${Number(state.bus.lng).toFixed(6)} (Marano Equo)`;
   if (fixBox) fixBox.textContent = `🕒 Ultimo fix GPS: ${formatGpsFixTimeLabel(state.bus.updatedAt, state.bus.mode)}`;
-
   const btnReal = document.getElementById("btn-real-gps");
   const btnSim = document.getElementById("btn-sim-gps");
   if (btnReal) btnReal.textContent = state.bus.mode === "gps" ? "⏹️ Ferma GPS Reale" : "📍 Avvia GPS Reale";
   if (btnSim) btnSim.textContent = state.bus.mode === "sim" ? "⏹️ Ferma Simulazione" : "🚌 Simula Percorso Bus";
-
-  if (state.bus.mode === "gps") setRealGpsDetailUI(realGpsStatusText || "Segnale GPS reale attivo");
-  else if (state.bus.mode === "sim") setRealGpsDetailUI("Modalità simulazione attiva (GPS reale in pausa)");
-  else setRealGpsDetailUI(realGpsStatusText || "In attesa di avvio");
-  resolveBusStreetName(state.bus.lat, state.bus.lng);
+  setRealGpsDetailUI(state.bus.mode === "sim" ? "Simulazione su tracciato stradale attiva" : (realGpsStatusText || "In attesa di avvio"));
+  resolveBusStreetName(state.bus.lat, state.bus.lng, state.bus.roadName || "");
 }
 
 function stopSimLoop() {
   if (simIntervalId) { clearInterval(simIntervalId); simIntervalId = null; }
 }
+
 function stopRealGpsLoop() {
-  if (realGpsWatchId !== null && navigator.geolocation) { navigator.geolocation.clearWatch(realGpsWatchId); realGpsWatchId = null; }
+  if (realGpsWatchId !== null && navigator.geolocation) {
+    navigator.geolocation.clearWatch(realGpsWatchId);
+    realGpsWatchId = null;
+  }
 }
 
 async function toggleRealGPS() {
   if (state.bus.mode === "gps" || realGpsWatchId !== null) {
     stopRealGpsLoop();
+    gpsFixBuffer.length = 0;
     lastRealGpsAccuracyM = null;
     lastRealGpsSpeedKmh = null;
+    state.bus.snapped = false;
     setRealGpsDetailUI("GPS Reale fermato dall'autista");
     await persistBusLocation(state.bus.lat, state.bus.lng, "off");
     return;
   }
   if (!navigator.geolocation) {
-    setRealGpsDetailUI("Geolocalizzazione non supportata su questo dispositivo/browser");
-    alert("Geolocalizzazione non supportata dal browser.");
+    setRealGpsDetailUI("Geolocalizzazione non supportata");
     return;
   }
   stopSimLoop();
   stopRealGpsLoop();
+  gpsFixBuffer.length = 0;
   lastGeocodedCoordKey = "";
-  lastRealGpsAccuracyM = null;
-  lastRealGpsSpeedKmh = null;
-  setRealGpsDetailUI("Ricerca segnale satellitare / posizione in corso...");
+  setRealGpsDetailUI("Acquisizione satelliti e aggancio stradale...");
   state.bus = { ...state.bus, mode: "gps", updatedAt: new Date().toISOString() };
   renderDriverGpsStatus();
 
-  let fallbackSwitched = false;
-  let lastSavedLat = null;
-  let lastSavedLng = null;
-  let lastSavedTs = 0;
-
-  const handleFix = async (pos) => {
-    const lat = Number(pos?.coords?.latitude);
-    const lng = Number(pos?.coords?.longitude);
-    if (Number.isNaN(lat) || Number.isNaN(lng)) return;
-    const acc = Number(pos?.coords?.accuracy);
-    lastRealGpsAccuracyM = Number.isNaN(acc) ? null : acc;
+  const onFix = async (pos) => {
+    const rawLat = Number(pos?.coords?.latitude);
+    const rawLng = Number(pos?.coords?.longitude);
+    if (Number.isNaN(rawLat) || Number.isNaN(rawLng)) return;
+    const rawAcc = Number(pos?.coords?.accuracy);
+    lastRealGpsAccuracyM = Number.isNaN(rawAcc) ? null : rawAcc;
     const spdMs = Number(pos?.coords?.speed);
     lastRealGpsSpeedKmh = (!Number.isNaN(spdMs) && spdMs >= 0) ? spdMs * 3.6 : null;
-    const movedKm = (lastSavedLat !== null && lastSavedLng !== null) ? haversineKm(lastSavedLat, lastSavedLng, lat, lng) : Infinity;
-    const elapsedMs = Date.now() - lastSavedTs;
-    if (movedKm < 0.000003 && elapsedMs < 2500) {
-      setRealGpsDetailUI("Segnale GPS agganciato (posizione stabile)");
-      renderDriverGpsStatus();
-      return;
-    }
-    lastSavedLat = lat;
-    lastSavedLng = lng;
-    lastSavedTs = Date.now();
-    lastGeocodedCoordKey = "";
-    setRealGpsDetailUI("Segnale GPS reale attivo e sincronizzato");
-    await persistBusLocation(lat, lng, "gps");
+    const headingDeg = Number(pos?.coords?.heading);
+
+    const filtered = pushFilteredGpsSample(rawLat, rawLng, rawAcc, spdMs);
+    const snapped = await snapPointToNearestRoad(filtered.lat, filtered.lng, headingDeg);
+
+    state.bus.snapped = Boolean(snapped.snapped);
+    state.bus.roadName = snapped.roadName || "";
+    setRealGpsDetailUI(snapped.snapped
+      ? `Posizione agganciata alla strada (${snapped.roadName || "carreggiata"})`
+      : "Segnale GPS reale attivo e sincronizzato");
+
+    await persistBusLocation(snapped.lat, snapped.lng, "gps");
   };
 
-  const handleGpsError = (err, sourceLabel) => {
-    const code = err?.code;
-    console.warn(`Errore GPS (${sourceLabel}):`, err);
-    if (code === 1) {
-      stopRealGpsLoop();
-      setRealGpsDetailUI("Permesso posizione negato: abilita la Posizione per il sito");
-      persistBusLocation(state.bus.lat, state.bus.lng, "off");
-      alert("Permesso posizione negato dal browser o dal telefono.");
-      return;
-    }
-    setRealGpsDetailUI("In attesa di un nuovo fix GPS...");
-    if (!fallbackSwitched) {
-      fallbackSwitched = true;
-      if (realGpsWatchId !== null && navigator.geolocation) {
-        try { navigator.geolocation.clearWatch(realGpsWatchId); } catch (_) {}
-        realGpsWatchId = null;
-      }
-      navigator.geolocation.getCurrentPosition(handleFix, () => {}, { enableHighAccuracy: false, maximumAge: 10000, timeout: 15000 });
-      realGpsWatchId = navigator.geolocation.watchPosition(handleFix, () => {}, { enableHighAccuracy: false, maximumAge: 5000, timeout: 20000 });
-    }
-  };
-
-  navigator.geolocation.getCurrentPosition(handleFix, (e1) => handleGpsError(e1, "initial-high"), { enableHighAccuracy: true, maximumAge: 0, timeout: 12000 });
-  realGpsWatchId = navigator.geolocation.watchPosition(handleFix, (eWatch) => handleGpsError(eWatch, "watch-high"), { enableHighAccuracy: true, maximumAge: 0, timeout: 15000 });
+  navigator.geolocation.getCurrentPosition(onFix, () => {}, { enableHighAccuracy: true, maximumAge: 0, timeout: 12000 });
+  realGpsWatchId = navigator.geolocation.watchPosition(onFix, () => {}, { enableHighAccuracy: true, maximumAge: 0, timeout: 15000 });
 }
 
-function buildSimWaypoints() {
-  const baseStops = state.stops.length >= 2 ? state.stops.map((s) => ({ lat: Number(s.lat), lng: Number(s.lng) })).filter((p) => !Number.isNaN(p.lat) && !Number.isNaN(p.lng)) : [];
-  const rawPoints = baseStops.length >= 2 ? baseStops : [
-    { lat: 41.9942, lng: 13.0165 },
-    { lat: 41.9958, lng: 13.0148 },
-    { lat: 41.9974, lng: 13.0192 },
-    { lat: 41.9931, lng: 13.0184 }
-  ];
+function interpolateDenseRoute(points, stepMeters = 22) {
+  if (!Array.isArray(points) || points.length < 2) return points || [];
   const dense = [];
-  const stepsPerSegment = 4;
-  for (let i = 0; i < rawPoints.length; i++) {
-    const a = rawPoints[i];
-    const b = rawPoints[(i + 1) % rawPoints.length];
-    for (let step = 0; step < stepsPerSegment; step++) {
-      const t = step / stepsPerSegment;
+  for (let i = 0; i < points.length - 1; i++) {
+    const [lat1, lng1] = points[i];
+    const [lat2, lng2] = points[i + 1];
+    const segM = haversineKm(lat1, lng1, lat2, lng2) * 1000;
+    const steps = Math.max(1, Math.round(segM / stepMeters));
+    for (let s = 0; s < steps; s++) {
+      const t = s / steps;
       dense.push({
-        lat: Number((a.lat + (b.lat - a.lat) * t).toFixed(6)),
-        lng: Number((a.lng + (b.lng - a.lng) * t).toFixed(6))
+        lat: Number((lat1 + (lat2 - lat1) * t).toFixed(6)),
+        lng: Number((lng1 + (lng2 - lng1) * t).toFixed(6))
       });
     }
   }
-  return dense.length ? dense : rawPoints;
+  const last = points[points.length - 1];
+  dense.push({ lat: Number(last[0].toFixed(6)), lng: Number(last[1].toFixed(6)) });
+  return dense;
+}
+
+function buildFallbackSimWaypoints() {
+  const baseStops = state.stops.length >= 2 ? state.stops.map((s) => [Number(s.lat), Number(s.lng)]) : DEFAULT_STOPS.map((s) => [s.lat, s.lng]);
+  const loopStops = [...baseStops, baseStops[0]];
+  return interpolateDenseRoute(loopStops, 25);
+}
+
+async function buildRoadSimWaypoints() {
+  const baseStops = state.stops.length >= 2 ? state.stops : DEFAULT_STOPS;
+  const loopStops = [...baseStops, baseStops[0]];
+  const roadCoords = await fetchRoadRouteCoordinates(loopStops);
+  if (roadCoords && roadCoords.length >= 2) {
+    return interpolateDenseRoute(roadCoords, 20);
+  }
+  return buildFallbackSimWaypoints();
 }
 
 async function toggleSimGPS() {
   if (state.bus.mode === "sim" || simIntervalId) {
     stopSimLoop();
+    state.bus.snapped = false;
     await persistBusLocation(state.bus.lat, state.bus.lng, "off");
     return;
   }
   stopRealGpsLoop();
   stopSimLoop();
-  const waypoints = buildSimWaypoints();
-  simRouteIndex = (simRouteIndex + 1) % waypoints.length;
-  const firstWp = waypoints[simRouteIndex];
-  persistBusLocation(firstWp.lat, firstWp.lng, "sim");
+  setRealGpsDetailUI("Calcolo tracciato stradale reale...");
+  let waypoints = await buildRoadSimWaypoints();
+  if (!waypoints.length) waypoints = buildFallbackSimWaypoints();
+  simRouteIndex = simRouteIndex % waypoints.length;
+  state.bus.snapped = true;
+  await persistBusLocation(waypoints[simRouteIndex].lat, waypoints[simRouteIndex].lng, "sim");
+
   simIntervalId = setInterval(() => {
-    const currentWaypoints = buildSimWaypoints();
-    simRouteIndex = (simRouteIndex + 1) % currentWaypoints.length;
-    const wp = currentWaypoints[simRouteIndex];
-    persistBusLocation(wp.lat, wp.lng, "sim");
-  }, 1500);
+    simRouteIndex = (simRouteIndex + 1) % waypoints.length;
+    state.bus.snapped = true;
+    persistBusLocation(waypoints[simRouteIndex].lat, waypoints[simRouteIndex].lng, "sim");
+  }, 1200);
 }
 
-/* -------------------- SCANNER QR AUTISTA -------------------- */
-let lastDecodedQrText = "";
-let lastDecodedQrAt = 0;
-let phoneQrDecodeInterval = null;
-let phoneBarcodeDetector = null;
-let phoneQrCanvas = null;
-
+/* -------------------- SCANNER QR -------------------- */
 function extractQrCandidateCode(rawValue) {
   let s = String(rawValue || "").trim();
   if (!s) return "";
@@ -2189,211 +2265,6 @@ function setScanFeedbackMsg(msg, tone = "neutral") {
   else feedback.className = "text-xs font-medium text-slate-600";
 }
 
-function clearPhoneQrLoop() {
-  if (phoneQrDecodeInterval) { clearInterval(phoneQrDecodeInterval); phoneQrDecodeInterval = null; }
-  phoneBarcodeDetector = null;
-  phoneQrCanvas = null;
-}
-
-async function decodeQrFromVideoFrame(videoEl) {
-  if (!videoEl || videoEl.readyState < 2 || videoEl.videoWidth <= 0 || videoEl.videoHeight <= 0) return null;
-  if ("BarcodeDetector" in window) {
-    try {
-      if (!phoneBarcodeDetector) phoneBarcodeDetector = new BarcodeDetector({ formats: ["qr_code"] });
-      const detected = await phoneBarcodeDetector.detect(videoEl);
-      if (Array.isArray(detected) && detected.length > 0 && detected[0].rawValue) return detected[0].rawValue;
-    } catch (_) {}
-  }
-  if (typeof Html5Qrcode !== "undefined") {
-    try {
-      if (!phoneQrCanvas) phoneQrCanvas = document.createElement("canvas");
-      phoneQrCanvas.width = videoEl.videoWidth;
-      phoneQrCanvas.height = videoEl.videoHeight;
-      const ctx = phoneQrCanvas.getContext("2d", { willReadFrequently: true });
-      if (!ctx) return null;
-      ctx.drawImage(videoEl, 0, 0, phoneQrCanvas.width, phoneQrCanvas.height);
-      const dataUrl = phoneQrCanvas.toDataURL("image/png");
-      const blobResp = await fetch(dataUrl);
-      const blob = await blobResp.blob();
-      const file = new File([blob], "frame.png", { type: "image/png" });
-      if (typeof html5QrScanner?.scanFileV2 === "function") {
-        const res = await html5QrScanner.scanFileV2(file, false);
-        if (res && res.decodedText) return res.decodedText;
-      } else if (typeof Html5Qrcode.scanFile === "function") {
-        const res = await Html5Qrcode.scanFile(file, false);
-        if (res) return res;
-      }
-    } catch (_) {}
-  }
-  return null;
-}
-
-function startPhoneVideoQrLoop(videoEl, onSuccess) {
-  clearPhoneQrLoop();
-  let busy = false;
-  phoneQrDecodeInterval = setInterval(async () => {
-    if (busy || !scannerActive || !videoEl) return;
-    busy = true;
-    try {
-      const code = await decodeQrFromVideoFrame(videoEl);
-      if (code) await onSuccess(code);
-    } catch (_) {}
-    finally { busy = false; }
-  }, 350);
-}
-
-async function requestCameraStreamFallback() {
-  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return null;
-  const constraintsList = [
-    { video: { facingMode: { exact: "environment" }, width: { ideal: 1280 }, height: { ideal: 720 } }, audio: false },
-    { video: { facingMode: { ideal: "environment" }, width: { ideal: 1280 }, height: { ideal: 720 } }, audio: false },
-    { video: { facingMode: { ideal: "environment" } }, audio: false },
-    { video: { facingMode: { ideal: "user" } }, audio: false },
-    { video: true, audio: false }
-  ];
-  for (const c of constraintsList) {
-    try {
-      const stream = await navigator.mediaDevices.getUserMedia(c);
-      if (stream) return stream;
-    } catch (_) {}
-  }
-  return null;
-}
-
-async function startHtml5QrcodeWithFallback(scanner, onSuccess) {
-  const qrConfig = {
-    fps: 15,
-    qrbox: (viewfinderWidth, viewfinderHeight) => {
-      const minEdge = Math.min(viewfinderWidth || 280, viewfinderHeight || 280);
-      const boxSize = Math.max(180, Math.min(280, Math.floor(minEdge * 0.72)));
-      return { width: boxSize, height: boxSize };
-    },
-    aspectRatio: 1.3333333
-  };
-  for (const t of [{ facingMode: "environment" }, { facingMode: "user" }]) {
-    try { await scanner.start(t, qrConfig, onSuccess, () => {}); return true; } catch (_) {}
-  }
-  if (typeof Html5Qrcode.getCameras === "function") {
-    try {
-      const cameras = await Html5Qrcode.getCameras();
-      if (Array.isArray(cameras) && cameras.length > 0) {
-        const rearCam = cameras.find((cam) => /back|rear|environment|posteriore|0$/i.test(cam.label || "")) || cameras[cameras.length - 1] || cameras[0];
-        await scanner.start(rearCam.id, qrConfig, onSuccess, () => {});
-        return true;
-      }
-    } catch (_) {}
-  }
-  return false;
-}
-
-async function toggleQRScanner() {
-  const btn = document.getElementById("btn-scanner");
-  const readerEl = document.getElementById("qr-reader");
-  if (scannerActive) {
-    await stopQRScanner();
-    if (btn) btn.textContent = "📷 Apri Fotocamera";
-    if (readerEl) readerEl.classList.add("hidden");
-    setScanFeedbackMsg("Fotocamera chiusa.", "neutral");
-    return;
-  }
-  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-    setScanFeedbackMsg("Fotocamera non supportata: usa 'Foto QR' o il codice manuale.", "error");
-    return;
-  }
-  if (readerEl) { readerEl.classList.remove("hidden"); readerEl.innerHTML = ""; }
-  const onSuccess = async (decodedText) => {
-    const now = Date.now();
-    if (decodedText === lastDecodedQrText && (now - lastDecodedQrAt) < 2200) return;
-    lastDecodedQrText = decodedText;
-    lastDecodedQrAt = now;
-    await processQRScan(decodedText);
-  };
-
-  if (typeof Html5Qrcode !== "undefined") {
-    html5QrScanner = new Html5Qrcode("qr-reader");
-    const started = await startHtml5QrcodeWithFallback(html5QrScanner, onSuccess);
-    if (started) {
-      scannerActive = true;
-      if (btn) btn.textContent = "⏹️ Chiudi Fotocamera";
-      setScanFeedbackMsg("Fotocamera attiva: inquadra il QR code dell'alunno.", "success");
-      const videoEl = readerEl ? readerEl.querySelector("video") : null;
-      if (videoEl) startPhoneVideoQrLoop(videoEl, onSuccess);
-      return;
-    }
-    try { await html5QrScanner.clear(); } catch (_) {}
-    html5QrScanner = null;
-  }
-
-  const fallbackStream = await requestCameraStreamFallback();
-  if (fallbackStream && readerEl) {
-    readerEl.innerHTML = `<div class="relative w-full bg-black"><video id="qr-fallback-video" autoplay playsinline muted class="w-full max-h-72 object-cover bg-black"></video></div>`;
-    const videoEl = document.getElementById("qr-fallback-video");
-    if (videoEl) {
-      videoEl.srcObject = fallbackStream;
-      try { await videoEl.play(); } catch (_) {}
-      startPhoneVideoQrLoop(videoEl, onSuccess);
-    }
-    html5QrScanner = {
-      stop: async () => { clearPhoneQrLoop(); fallbackStream.getTracks().forEach((tr) => tr.stop()); },
-      clear: async () => { clearPhoneQrLoop(); if (readerEl) readerEl.innerHTML = ""; }
-    };
-    scannerActive = true;
-    if (btn) btn.textContent = "⏹️ Chiudi Fotocamera";
-    setScanFeedbackMsg("Fotocamera attiva: inquadra il QR code.", "success");
-    return;
-  }
-
-  clearPhoneQrLoop();
-  scannerActive = false;
-  if (btn) btn.textContent = "📷 Apri Fotocamera";
-  if (readerEl) readerEl.classList.add("hidden");
-  setScanFeedbackMsg("Fotocamera non disponibile: usa 'Foto QR' o inserisci il codice.", "error");
-}
-
-async function stopQRScanner() {
-  clearPhoneQrLoop();
-  if (html5QrScanner && scannerActive) {
-    try { await html5QrScanner.stop(); } catch (_) {}
-    try { await html5QrScanner.clear(); } catch (_) {}
-  }
-  scannerActive = false;
-  html5QrScanner = null;
-}
-
-async function scanQRFromFile(event) {
-  const file = event.target.files?.[0];
-  if (!file || typeof Html5Qrcode === "undefined") return;
-  const readerEl = document.getElementById("qr-reader");
-  if (readerEl && readerEl.classList.contains("hidden")) readerEl.classList.remove("hidden");
-  const tempScanner = new Html5Qrcode("qr-reader");
-  try {
-    setScanFeedbackMsg("Lettura QR dall'immagine in corso...", "neutral");
-    const decodedText = await tempScanner.scanFile(file, true);
-    await processQRScan(decodedText);
-  } catch (_) {
-    setScanFeedbackMsg("Nessun QR code leggibile nell'immagine.", "error");
-  } finally {
-    try { await tempScanner.clear(); } catch (_) {}
-    if (readerEl && !scannerActive) readerEl.classList.add("hidden");
-    event.target.value = "";
-  }
-}
-
-async function processQRScan(rawCode) {
-  const code = extractQrCandidateCode(rawCode);
-  if (!code) { setScanFeedbackMsg("Inserisci o scansiona un codice QR valido.", "warn"); return; }
-  const student = getStudentByCode(code);
-  if (!student) { setScanFeedbackMsg(`Codice QR "${code}" non trovato.`, "error"); return; }
-  if (student.status !== "a_bordo") {
-    await autoBoardStudentByQR(getStudentQrPayload(student));
-    return;
-  }
-  await persistStudentUpdate(student.code, { status: "sceso", lastUpdate: nowTime() });
-  const input = document.getElementById("manual-qr-input");
-  if (input) input.value = "";
-  setScanFeedbackMsg(`${student.code} – ${student.name}: registrato come SCESO (${state.corsa.toUpperCase()}).`, "success");
-}
-
 function showAutoQrTicketPreview(student, actionLabel) {
   const box = document.getElementById("auto-qr-last-ticket");
   const titleEl = document.getElementById("auto-qr-ticket-title");
@@ -2412,7 +2283,6 @@ function showAutoQrTicketPreview(student, actionLabel) {
 
 async function autoBoardStudentByQR(rawCode) {
   const code = extractQrCandidateCode(rawCode);
-  if (!code) { setScanFeedbackMsg("Codice QR non valido.", "warn"); return false; }
   const student = getStudentByCode(code);
   if (!student) { setScanFeedbackMsg(`Alunno con codice QR "${code}" non trovato.`, "error"); return false; }
   await persistStudentUpdate(student.code, { status: "a_bordo", lastUpdate: nowTime() });
@@ -2438,7 +2308,76 @@ async function setStudentStatus(code, status) {
   else if (status === "sceso") showAutoQrTicketPreview(student, "SCESO");
 }
 
-/* -------------------- VISTE AUTISTA -------------------- */
+async function processQRScan(rawCode) {
+  const code = extractQrCandidateCode(rawCode);
+  if (!code) { setScanFeedbackMsg("Inserisci o scansiona un codice QR valido.", "warn"); return; }
+  const student = getStudentByCode(code);
+  if (!student) { setScanFeedbackMsg(`Codice QR "${code}" non trovato.`, "error"); return; }
+  if (student.status !== "a_bordo") {
+    await autoBoardStudentByQR(getStudentQrPayload(student));
+    return;
+  }
+  await persistStudentUpdate(student.code, { status: "sceso", lastUpdate: nowTime() });
+  const input = document.getElementById("manual-qr-input");
+  if (input) input.value = "";
+  setScanFeedbackMsg(`${student.code} – ${student.name}: registrato come SCESO (${state.corsa.toUpperCase()}).`, "success");
+}
+
+async function stopQRScanner() {
+  if (html5QrScanner && scannerActive) {
+    try { await html5QrScanner.stop(); } catch (_) {}
+    try { await html5QrScanner.clear(); } catch (_) {}
+  }
+  scannerActive = false;
+  html5QrScanner = null;
+}
+
+async function toggleQRScanner() {
+  const btn = document.getElementById("btn-scanner");
+  const readerEl = document.getElementById("qr-reader");
+  if (scannerActive) {
+    await stopQRScanner();
+    if (btn) btn.textContent = "📷 Apri Fotocamera";
+    if (readerEl) readerEl.classList.add("hidden");
+    return;
+  }
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia || typeof Html5Qrcode === "undefined") {
+    setScanFeedbackMsg("Fotocamera non disponibile: usa 'Foto QR' o inserisci il codice.", "error");
+    return;
+  }
+  if (readerEl) { readerEl.classList.remove("hidden"); readerEl.innerHTML = ""; }
+  html5QrScanner = new Html5Qrcode("qr-reader");
+  try {
+    await html5QrScanner.start({ facingMode: "environment" }, { fps: 12, qrbox: 220 }, (decoded) => processQRScan(decoded), () => {});
+    scannerActive = true;
+    if (btn) btn.textContent = "⏹️ Chiudi Fotocamera";
+    setScanFeedbackMsg("Fotocamera attiva: inquadra il QR code.", "success");
+  } catch (_) {
+    scannerActive = false;
+    if (readerEl) readerEl.classList.add("hidden");
+    setScanFeedbackMsg("Impossibile avviare la fotocamera: usa 'Foto QR'.", "error");
+  }
+}
+
+async function scanQRFromFile(event) {
+  const file = event.target.files?.[0];
+  if (!file || typeof Html5Qrcode === "undefined") return;
+  const readerEl = document.getElementById("qr-reader");
+  if (readerEl) readerEl.classList.remove("hidden");
+  const tempScanner = new Html5Qrcode("qr-reader");
+  try {
+    const decoded = await tempScanner.scanFile(file, true);
+    await processQRScan(decoded);
+  } catch (_) {
+    setScanFeedbackMsg("Nessun QR code leggibile nell'immagine.", "error");
+  } finally {
+    try { await tempScanner.clear(); } catch (_) {}
+    if (readerEl && !scannerActive) readerEl.classList.add("hidden");
+    event.target.value = "";
+  }
+}
+
+/* -------------------- VISTE AUTISTA & COMUNE -------------------- */
 async function setCorsaFromDriver(corsaVal) {
   await persistCorsa(corsaVal === "ritorno" ? "ritorno" : "andata", "in_corso", null);
   renderDriverViews();
@@ -2462,101 +2401,91 @@ function syncDriverCorsaButtons() {
 
 function renderDriverViews() {
   syncDriverCorsaButtons();
-  renderDriverAltStops();
-  renderMissingStudents();
-  renderDriverStudentsTable();
-}
-
-function renderDriverAltStops() {
-  const box = document.getElementById("driver-alt-stops-box");
+  const altBox = document.getElementById("driver-alt-stops-box");
   const countBadge = document.getElementById("alt-stops-count");
   const listEl = document.getElementById("driver-alt-stops-list");
-  if (!box || !countBadge || !listEl) return;
-  const variations = state.students.filter((s) => Boolean(s.altStopId));
-  countBadge.textContent = `${variations.length} ${variations.length === 1 ? "variazione" : "variazioni"}`;
-  if (variations.length === 0) { box.classList.add("hidden"); listEl.innerHTML = ""; return; }
-  box.classList.remove("hidden");
-  listEl.innerHTML = variations.map((st) => {
-    const origStop = getStopById(st.defaultStopId);
-    const newStop = getStopById(st.altStopId);
-    return `<div class="bg-white border border-amber-300 rounded-xl p-3 text-xs space-y-1">
-      <div class="font-bold text-slate-900">${st.code} – ${st.name}</div>
-      <div class="text-slate-500">Abituale: ${origStop ? origStop.name : "-"}</div>
-      <div class="font-bold text-amber-900">Nuova discesa: ${newStop ? newStop.name + " (" + newStop.time + ")" : "-"}</div>
-      ${st.altNote ? `<div class="italic text-slate-600">"${st.altNote}"</div>` : ""}
-    </div>`;
-  }).join("");
+  if (altBox && countBadge && listEl) {
+    const variations = state.students.filter((s) => Boolean(s.altStopId));
+    countBadge.textContent = `${variations.length} ${variations.length === 1 ? "variazione" : "variazioni"}`;
+    if (variations.length === 0) {
+      altBox.classList.add("hidden");
+      listEl.innerHTML = "";
+    } else {
+      altBox.classList.remove("hidden");
+      listEl.innerHTML = variations.map((st) => {
+        const origStop = getStopById(st.defaultStopId);
+        const newStop = getStopById(st.altStopId);
+        return `<div class="bg-white border border-amber-300 rounded-xl p-3 text-xs space-y-1">
+          <div class="font-bold text-slate-900">${st.code} – ${st.name}</div>
+          <div class="text-slate-500">Abituale: ${origStop ? origStop.name : "-"}</div>
+          <div class="font-bold text-amber-900">Nuova discesa: ${newStop ? newStop.name + " (" + newStop.time + ")" : "-"}</div>
+          ${st.altNote ? `<div class="italic text-slate-600">"${st.altNote}"</div>` : ""}
+        </div>`;
+      }).join("");
+    }
+  }
+
+  const missingBox = document.getElementById("missing-box");
+  const missingCount = document.getElementById("missing-count");
+  const missingList = document.getElementById("missing-list");
+  if (missingBox && missingCount && missingList) {
+    const isRitorno = state.corsa === "ritorno";
+    const missing = isRitorno ? state.students.filter((s) => s.status !== "a_bordo") : [];
+    missingBox.classList.toggle("hidden", !isRitorno);
+    missingCount.textContent = `${missing.length} mancanti`;
+    if (isRitorno) {
+      missingList.innerHTML = missing.length === 0
+        ? `<div class="col-span-full text-xs font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-xl p-3">Tutti gli alunni previsti per il ritorno risultano a bordo.</div>`
+        : missing.map((st) => {
+            const stop = getStopById(st.altStopId || st.defaultStopId);
+            return `<div class="bg-white border border-rose-200 rounded-xl p-3 flex items-center justify-between gap-2">
+              <div>
+                <div class="text-xs font-mono font-bold text-rose-700">${st.code}</div>
+                <div class="text-sm font-bold text-slate-900">${st.name}</div>
+                <div class="text-xs text-slate-500">${stop ? stop.name : "Fermata N/D"}${st.phone ? " · Tel: " + st.phone : ""}</div>
+              </div>
+              <button type="button" onclick="setStudentStatus('${st.code}', 'a_bordo')" class="bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold px-3 py-1.5 rounded-lg shrink-0">A Bordo</button>
+            </div>`;
+          }).join("");
+    }
+  }
+
+  const tbody = document.getElementById("driver-students-table");
+  if (tbody) {
+    tbody.innerHTML = state.students.map((st) => {
+      const effectiveStop = getStopById(st.altStopId || st.defaultStopId);
+      const isAlt = Boolean(st.altStopId);
+      let badgeHtml = `<span class="px-2.5 py-1 rounded-full text-xs font-semibold bg-amber-100 text-amber-800">In attesa</span>`;
+      if (st.status === "a_bordo") badgeHtml = `<span class="px-2.5 py-1 rounded-full text-xs font-semibold bg-emerald-100 text-emerald-800">A bordo</span>`;
+      else if (st.status === "sceso") badgeHtml = `<span class="px-2.5 py-1 rounded-full text-xs font-semibold bg-blue-100 text-blue-800">Sceso</span>`;
+      return `<tr>
+        <td class="py-2.5 px-3 font-mono text-xs font-bold text-slate-700">${st.code}</td>
+        <td class="py-2.5 px-3 font-semibold text-slate-900">${st.name}</td>
+        <td class="py-2.5 px-3 text-xs">${effectiveStop ? effectiveStop.name : "-"}${isAlt ? `<span class="ml-1 px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 font-bold">VAR</span>` : ""}</td>
+        <td class="py-2.5 px-3">${badgeHtml}</td>
+        <td class="py-2.5 px-3 text-right space-x-1 whitespace-nowrap">
+          <button type="button" onclick="autoBoardStudentByQR('${st.code}')" class="px-2.5 py-1 rounded-lg text-xs font-semibold bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200">Sali</button>
+          <button type="button" onclick="setStudentStatus('${st.code}', 'sceso')" class="px-2.5 py-1 rounded-lg text-xs font-semibold bg-blue-50 hover:bg-blue-100 text-blue-800 border border-blue-200">Scendi</button>
+          <button type="button" onclick="setStudentStatus('${st.code}', 'in_attesa')" class="px-2.5 py-1 rounded-lg text-xs font-semibold bg-slate-50 hover:bg-slate-100 text-slate-700 border border-slate-200">Reset</button>
+        </td>
+      </tr>`;
+    }).join("");
+  }
 }
 
-function renderMissingStudents() {
-  const box = document.getElementById("missing-box");
-  const countEl = document.getElementById("missing-count");
-  const listEl = document.getElementById("missing-list");
-  if (!box || !countEl || !listEl) return;
-  const isRitorno = state.corsa === "ritorno";
-  const missing = isRitorno ? state.students.filter((s) => s.status !== "a_bordo") : [];
-  box.classList.toggle("hidden", !isRitorno);
-  countEl.textContent = `${missing.length} mancanti`;
-  if (!isRitorno) { listEl.innerHTML = ""; return; }
-  if (missing.length === 0) {
-    listEl.innerHTML = `<div class="col-span-full text-xs font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-xl p-3">Tutti gli alunni previsti per il ritorno risultano a bordo.</div>`;
+function unlockAutista() {
+  loadDriverPinLocal();
+  const pin = (document.getElementById("autista-pin")?.value || "").trim();
+  if (pin !== currentDriverPin) {
+    alert("PIN autista errato. Verifica il PIN impostato dal Comune.");
     return;
   }
-  listEl.innerHTML = missing.map((st) => {
-    const stop = getStopById(st.altStopId || st.defaultStopId);
-    return `<div class="bg-white border border-rose-200 rounded-xl p-3 flex items-center justify-between gap-2">
-      <div>
-        <div class="text-xs font-mono font-bold text-rose-700">${st.code}</div>
-        <div class="text-sm font-bold text-slate-900">${st.name}</div>
-        <div class="text-xs text-slate-500">${stop ? stop.name : "Fermata N/D"}${st.phone ? " · Tel: " + st.phone : ""}</div>
-      </div>
-      <button type="button" onclick="setStudentStatus('${st.code}', 'a_bordo')" class="bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold px-3 py-1.5 rounded-lg shrink-0">A Bordo</button>
-    </div>`;
-  }).join("");
-}
-
-function renderDriverStudentsTable() {
-  const tbody = document.getElementById("driver-students-table");
-  if (!tbody) return;
-  tbody.innerHTML = state.students.map((st) => {
-    const effectiveStop = getStopById(st.altStopId || st.defaultStopId);
-    const isAlt = Boolean(st.altStopId);
-    let badgeHtml = `<span class="px-2.5 py-1 rounded-full text-xs font-semibold bg-amber-100 text-amber-800">In attesa</span>`;
-    if (st.status === "a_bordo") badgeHtml = `<span class="px-2.5 py-1 rounded-full text-xs font-semibold bg-emerald-100 text-emerald-800">A bordo</span>`;
-    else if (st.status === "sceso") badgeHtml = `<span class="px-2.5 py-1 rounded-full text-xs font-semibold bg-blue-100 text-blue-800">Sceso</span>`;
-    return `<tr>
-      <td class="py-2.5 px-3 font-mono text-xs font-bold text-slate-700">${st.code}</td>
-      <td class="py-2.5 px-3 font-semibold text-slate-900">${st.name}</td>
-      <td class="py-2.5 px-3 text-xs">${effectiveStop ? effectiveStop.name : "-"}${isAlt ? `<span class="ml-1 px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 font-bold">VAR</span>` : ""}</td>
-      <td class="py-2.5 px-3">${badgeHtml}</td>
-      <td class="py-2.5 px-3 text-right space-x-1 whitespace-nowrap">
-        <button type="button" onclick="autoBoardStudentByQR('${st.code}')" class="px-2.5 py-1 rounded-lg text-xs font-semibold bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200">Sali</button>
-        <button type="button" onclick="setStudentStatus('${st.code}', 'sceso')" class="px-2.5 py-1 rounded-lg text-xs font-semibold bg-blue-50 hover:bg-blue-100 text-blue-800 border border-blue-200">Scendi</button>
-        <button type="button" onclick="setStudentStatus('${st.code}', 'in_attesa')" class="px-2.5 py-1 rounded-lg text-xs font-semibold bg-slate-50 hover:bg-slate-100 text-slate-700 border border-slate-200">Reset</button>
-      </td>
-    </tr>`;
-  }).join("");
-}
-
-/* -------------------- 3. AREA COMUNE & PIN -------------------- */
-function sanitizeDriverPin(val) {
-  const digits = String(val || "").replace(/\D+/g, "").slice(0, 8);
-  return digits.length >= 4 ? digits : null;
-}
-
-function syncDriverPinUI() {
-  const disp = document.getElementById("comune-driver-pin-display");
-  const inp = document.getElementById("comune-driver-pin-input");
-  if (disp) disp.textContent = currentDriverPin;
-  if (inp && !inp.value) inp.placeholder = `PIN attuale: ${currentDriverPin}`;
-}
-
-function loadDriverPinLocal() {
-  try {
-    const saved = sanitizeDriverPin(localStorage.getItem(DRIVER_PIN_STORAGE_KEY));
-    if (saved) currentDriverPin = saved;
-  } catch (_) {}
-  syncDriverPinUI();
+  state.autistaUnlocked = true;
+  saveRideSessionSnapshot();
+  document.getElementById("autista-lock")?.classList.add("hidden");
+  document.getElementById("autista-panel")?.classList.remove("hidden");
+  renderDriverGpsStatus();
+  renderDriverViews();
 }
 
 function setDriverPinFeedback(msg, isError = false) {
@@ -2570,7 +2499,7 @@ function setDriverPinFeedback(msg, isError = false) {
 }
 
 async function applyAndPersistDriverPin(newPin) {
-  const clean = sanitizeDriverPin(newPin);
+  const clean = sanitizePin(newPin);
   if (!clean) { setDriverPinFeedback("Inserisci un PIN numerico da 4 a 8 cifre.", true); return false; }
   currentDriverPin = clean;
   try { localStorage.setItem(DRIVER_PIN_STORAGE_KEY, currentDriverPin); } catch (_) {}
@@ -2588,8 +2517,7 @@ async function applyAndPersistDriverPin(newPin) {
 
 async function saveDriverPinFromComune() {
   const val = document.getElementById("comune-driver-pin-input")?.value || "";
-  const ok = await applyAndPersistDriverPin(val);
-  if (ok) {
+  if (await applyAndPersistDriverPin(val)) {
     const inp = document.getElementById("comune-driver-pin-input");
     if (inp) inp.value = "";
   }
@@ -2600,56 +2528,6 @@ async function generateRandomDriverPinFromComune() {
   const inp = document.getElementById("comune-driver-pin-input");
   if (inp) inp.value = rnd;
   await applyAndPersistDriverPin(rnd);
-}
-
-function startDriverPinListeners() {
-  if (firebaseReady && db) {
-    db.collection("config").doc("autista").onSnapshot((doc) => {
-      if (!doc.exists) return;
-      const pin = sanitizeDriverPin(doc.data()?.pin);
-      if (pin && pin !== currentDriverPin) { currentDriverPin = pin; syncDriverPinUI(); }
-    }, () => {});
-  }
-  if (rtdb) {
-    rtdb.ref("scuolabus/config/driverPin").on("value", (snap) => {
-      const pin = sanitizeDriverPin(snap.val());
-      if (pin && pin !== currentDriverPin) { currentDriverPin = pin; syncDriverPinUI(); }
-    }, () => {});
-  }
-}
-
-function unlockAutista() {
-  loadDriverPinLocal();
-  const pin = (document.getElementById("autista-pin")?.value || "").trim();
-  if (pin !== currentDriverPin) {
-    alert("PIN autista errato. Verifica il PIN impostato dal Comune.");
-    return;
-  }
-  state.autistaUnlocked = true;
-  document.getElementById("autista-lock")?.classList.add("hidden");
-  document.getElementById("autista-panel")?.classList.remove("hidden");
-  renderDriverGpsStatus();
-  renderDriverViews();
-}
-
-function syncAdminPinUI() {
-  if (!COMUNE_PIN) COMUNE_PIN = "8492";
-  const disp = document.getElementById("comune-admin-pin-display");
-  const lockPinEl = document.getElementById("comune-lock-active-pin");
-  const loginInp = document.getElementById("comune-pin");
-  const inp = document.getElementById("comune-admin-pin-input");
-  if (disp) disp.textContent = COMUNE_PIN;
-  if (lockPinEl) lockPinEl.textContent = COMUNE_PIN;
-  if (loginInp && !loginInp.value) loginInp.value = COMUNE_PIN;
-  if (inp && !inp.value) inp.placeholder = `PIN attuale: ${COMUNE_PIN}`;
-}
-
-function loadAdminPinLocal() {
-  try {
-    const saved = sanitizeDriverPin(localStorage.getItem(ADMIN_PIN_STORAGE_KEY));
-    if (saved) COMUNE_PIN = saved;
-  } catch (_) {}
-  syncAdminPinUI();
 }
 
 function setAdminPinFeedback(msg, isError = false) {
@@ -2663,7 +2541,7 @@ function setAdminPinFeedback(msg, isError = false) {
 }
 
 async function applyAndPersistAdminPin(newPin) {
-  const clean = sanitizeDriverPin(newPin);
+  const clean = sanitizePin(newPin);
   if (!clean) { setAdminPinFeedback("Inserisci un PIN amministratore numerico da 4 a 8 cifre.", true); return false; }
   COMUNE_PIN = clean;
   try { localStorage.setItem(ADMIN_PIN_STORAGE_KEY, COMUNE_PIN); } catch (_) {}
@@ -2681,8 +2559,7 @@ async function applyAndPersistAdminPin(newPin) {
 
 async function saveAdminPinFromComune() {
   const val = document.getElementById("comune-admin-pin-input")?.value || "";
-  const ok = await applyAndPersistAdminPin(val);
-  if (ok) {
+  if (await applyAndPersistAdminPin(val)) {
     const inp = document.getElementById("comune-admin-pin-input");
     if (inp) inp.value = "";
   }
@@ -2695,28 +2572,13 @@ async function generateRandomAdminPinFromComune() {
   await applyAndPersistAdminPin(rnd);
 }
 
-function startAdminPinListeners() {
-  if (firebaseReady && db) {
-    db.collection("config").doc("comune").onSnapshot((doc) => {
-      if (!doc.exists) return;
-      const pin = sanitizeDriverPin(doc.data()?.pin);
-      if (pin && pin !== COMUNE_PIN) { COMUNE_PIN = pin; syncAdminPinUI(); }
-    }, () => {});
-  }
-  if (rtdb) {
-    rtdb.ref("scuolabus/config/adminPin").on("value", (snap) => {
-      const pin = sanitizeDriverPin(snap.val());
-      if (pin && pin !== COMUNE_PIN) { COMUNE_PIN = pin; syncAdminPinUI(); }
-    }, () => {});
-  }
-}
-
 function unlockComune() {
   loadAdminPinLocal();
   if (!COMUNE_PIN) COMUNE_PIN = "8492";
   const entered = (document.getElementById("comune-pin")?.value || "").trim();
   if (entered && entered !== COMUNE_PIN) COMUNE_PIN = entered;
   state.comuneUnlocked = true;
+  saveRideSessionSnapshot();
   syncAdminPinUI();
   document.getElementById("comune-lock")?.classList.add("hidden");
   document.getElementById("comune-panel")?.classList.remove("hidden");
@@ -2731,7 +2593,6 @@ async function setCorsa(corsaVal) {
 async function resetPresenze() {
   if (!confirm("Azzerare tutte le timbrature e le variazioni fermata di oggi?")) return;
   state.students = state.students.map((st) => ({ ...st, status: "in_attesa", altStopId: null, altNote: "", lastUpdate: nowTime() }));
-  try { localStorage.removeItem(RUN_MEMORY_STORAGE_KEY); } catch (_) {}
   saveLocalFallback();
   renderAll();
   if (firebaseReady && db) {
@@ -2799,16 +2660,6 @@ async function regenerateStudentPin(code) {
   await persistStudentUpdate(student.code, { parentPin: nextPin, lastUpdate: nowTime() });
 }
 
-const MARANO_KNOWN_STREETS = [
-  { label: "Piazza Vittorio Emanuele, Marano Equo", lat: 41.994200, lng: 13.016500 },
-  { label: "Via Roma, Marano Equo", lat: 41.995800, lng: 13.014800 },
-  { label: "Località Colle / Fontana, Marano Equo", lat: 41.997400, lng: 13.019200 },
-  { label: "Plesso Scolastico / Via della Scuola, Marano Equo", lat: 41.993100, lng: 13.018400 },
-  { label: "Via Sublacense, Marano Equo", lat: 41.991800, lng: 13.014200 },
-  { label: "Via Nazionale, Marano Equo", lat: 41.993600, lng: 13.015600 },
-  { label: "Via San Rocco, Marano Equo", lat: 41.995100, lng: 13.017600 }
-];
-
 function setGeocodeFeedback(msg, type = "info") {
   const el = document.getElementById("geocode-feedback");
   if (!el) return;
@@ -2842,12 +2693,13 @@ async function lookupStopCoordsByStreet(silentSingle = false) {
   setGeocodeFeedback(`Ricerca coordinate per "${rawQuery}" a Marano Equo...`, "info");
 
   const norm = rawQuery.toLowerCase();
-  const localMatches = MARANO_KNOWN_STREETS.filter((item) => item.label.toLowerCase().includes(norm));
-  let candidates = localMatches.map((m) => ({ label: m.label, lat: m.lat, lng: m.lng, source: "Archivio Locale" }));
+  let candidates = MARANO_KNOWN_STREETS
+    .filter((item) => item.label.toLowerCase().includes(norm))
+    .map((m) => ({ label: m.label, lat: m.lat, lng: m.lng }));
 
   try {
-    const queryWithTown = norm.includes("marano equo") ? rawQuery : `${rawQuery}, Marano Equo, Roma, Italia`;
-    const url = `https://nominatim.openstreetmap.org/search?format=jsonv2&limit=5&countrycodes=it&q=${encodeURIComponent(queryWithTown)}`;
+    const q = norm.includes("marano equo") ? rawQuery : `${rawQuery}, Marano Equo, Roma, Italia`;
+    const url = `https://nominatim.openstreetmap.org/search?format=jsonv2&limit=5&countrycodes=it&q=${encodeURIComponent(q)}`;
     const resp = await fetch(url, { headers: { Accept: "application/json" } });
     if (resp.ok) {
       const data = await resp.json();
@@ -2855,7 +2707,7 @@ async function lookupStopCoordsByStreet(silentSingle = false) {
         data.forEach((item) => {
           const lat = parseFloat(item.lat);
           const lng = parseFloat(item.lon);
-          if (!Number.isNaN(lat) && !Number.isNaN(lng)) candidates.push({ label: item.display_name, lat, lng, source: "OpenStreetMap" });
+          if (!Number.isNaN(lat) && !Number.isNaN(lng)) candidates.push({ label: item.display_name, lat, lng });
         });
       }
     }
@@ -2909,8 +2761,7 @@ async function addStop() {
   document.getElementById("new-stop-name").value = "";
   document.getElementById("new-stop-lat").value = "";
   document.getElementById("new-stop-lng").value = "";
-  const box = document.getElementById("geocode-results-box");
-  if (box) box.classList.add("hidden");
+  document.getElementById("geocode-results-box")?.classList.add("hidden");
   setGeocodeFeedback(`Fermata "${name}" salvata in realtime.`, "success");
   if (firebaseReady && db) {
     try { await db.collection("fermate").doc(id).set(newStop); } catch (err) { handleFirestoreError(err, "addStop"); }
@@ -2958,8 +2809,8 @@ function renderComuneViews() {
       <div class="space-y-1 min-w-0">
         <div class="flex items-center gap-1.5 flex-wrap">
           <span class="inline-block text-[11px] font-mono font-bold bg-amber-100 text-amber-900 px-2 py-0.5 rounded">${st.code}</span>
-          <span class="inline-block text-[10px] font-mono bg-emerald-100 text-emerald-950 font-bold px-1.5 py-0.5 rounded" title="PIN genitore">PIN: ${pinVal}</span>
-          <span class="inline-block text-[10px] font-mono bg-slate-100 text-slate-700 px-1.5 py-0.5 rounded truncate" title="Codice QR">${qrVal}</span>
+          <span class="inline-block text-[10px] font-mono bg-emerald-100 text-emerald-950 font-bold px-1.5 py-0.5 rounded">PIN: ${pinVal}</span>
+          <span class="inline-block text-[10px] font-mono bg-slate-100 text-slate-700 px-1.5 py-0.5 rounded truncate">${qrVal}</span>
         </div>
         <div class="font-bold text-slate-900 text-sm truncate">${st.name}</div>
         <div class="text-xs text-slate-500 truncate">${st.school || ""}</div>
@@ -2992,412 +2843,12 @@ function exportProjectBackupJSON() {
   URL.revokeObjectURL(url);
 }
 
-
-/* ==========================================================================
-   MODALITÀ "RESTA COLLEGATO FINO A FINE CORSA"
-   Mantiene attivi GPS, Wake Lock, sessioni/viste, listener RTDB/Firestore
-   e heartbeat continuo finché la corsa non viene esplicitamente terminata.
-   ========================================================================== */
-const RIDE_PERSISTENCE_KEY = "scuolabus_marano_equo_ride_session_v1";
-let rideWakeLock = null;
-let rideHeartbeatTimer = null;
-let rideAudioKeepAliveCtx = null;
-let rideAudioKeepAliveOsc = null;
-let rideSilentVideoEl = null;
-
-function isRideActiveSession() {
-  return state.corsaStato !== "terminata";
-}
-
-function saveRideSessionSnapshot() {
-  try {
-    if (!isRideActiveSession()) {
-      localStorage.removeItem(RIDE_PERSISTENCE_KEY);
-      return;
-    }
-    const snap = {
-      updatedAt: new Date().toISOString(),
-      role: state.role,
-      corsa: state.corsa,
-      corsaStato: state.corsaStato,
-      selectedStudentCode: state.selectedStudentCode,
-      parentCode: (document.getElementById("parent-code-input")?.value || "").trim().toUpperCase(),
-      parentPin: (document.getElementById("parent-pin-input")?.value || "").trim(),
-      autistaUnlocked: Boolean(state.autistaUnlocked),
-      comuneUnlocked: Boolean(state.comuneUnlocked),
-      busMode: state.bus?.mode || "off",
-      busLat: state.bus?.lat ?? 41.9942,
-      busLng: state.bus?.lng ?? 13.0165
-    };
-    localStorage.setItem(RIDE_PERSISTENCE_KEY, JSON.stringify(snap));
-  } catch (_) {}
-}
-
-function restoreRideSessionSnapshot() {
-  try {
-    const raw = localStorage.getItem(RIDE_PERSISTENCE_KEY);
-    if (!raw) return;
-    const snap = JSON.parse(raw);
-    if (!snap || typeof snap !== "object") return;
-    if (snap.corsaStato === "terminata") {
-      localStorage.removeItem(RIDE_PERSISTENCE_KEY);
-      return;
-    }
-    if (snap.corsa) state.corsa = snap.corsa;
-    if (snap.corsaStato) state.corsaStato = snap.corsaStato;
-    if (snap.selectedStudentCode) state.selectedStudentCode = snap.selectedStudentCode;
-    if (snap.autistaUnlocked) state.autistaUnlocked = true;
-    if (snap.comuneUnlocked) state.comuneUnlocked = true;
-    if (snap.busLat !== undefined && snap.busLng !== undefined) {
-      state.bus = {
-        ...state.bus,
-        lat: Number(snap.busLat),
-        lng: Number(snap.busLng),
-        mode: snap.busMode || state.bus.mode || "off"
-      };
-    }
-    setTimeout(() => {
-      const codeInp = document.getElementById("parent-code-input");
-      const pinInp = document.getElementById("parent-pin-input");
-      if (codeInp && snap.parentCode && !codeInp.value) codeInp.value = snap.parentCode;
-      if (pinInp && snap.parentPin && !pinInp.value) pinInp.value = snap.parentPin;
-      if (state.autistaUnlocked) {
-        document.getElementById("autista-lock")?.classList.add("hidden");
-        document.getElementById("autista-panel")?.classList.remove("hidden");
-      }
-      if (state.comuneUnlocked) {
-        document.getElementById("comune-lock")?.classList.add("hidden");
-        document.getElementById("comune-panel")?.classList.remove("hidden");
-      }
-      if (state.selectedStudentCode) {
-        renderParentDashboard();
-      }
-    }, 60);
-  } catch (_) {}
-}
-
-async function requestRideWakeLock() {
-  if (!isRideActiveSession()) return;
-  try {
-    if ("wakeLock" in navigator && navigator.wakeLock && typeof navigator.wakeLock.request === "function") {
-      if (!rideWakeLock || rideWakeLock.released) {
-        rideWakeLock = await navigator.wakeLock.request("screen");
-        rideWakeLock.addEventListener("release", () => {
-          if (isRideActiveSession() && !document.hidden) {
-            setTimeout(() => requestRideWakeLock(), 500);
-          }
-        });
-        logRealtimeEvent("Screen Wake Lock attivo fino a fine corsa");
-      }
-    }
-  } catch (_) {}
-}
-
-function startSilentMediaKeepAlive() {
-  if (!isRideActiveSession()) return;
-  try {
-    if (!rideAudioKeepAliveCtx) {
-      const AudioCtx = window.AudioContext || window.webkitAudioContext;
-      if (AudioCtx) {
-        rideAudioKeepAliveCtx = new AudioCtx();
-        const osc = rideAudioKeepAliveCtx.createOscillator();
-        const gain = rideAudioKeepAliveCtx.createGain();
-        gain.gain.value = 0.00001;
-        osc.frequency.value = 30;
-        osc.connect(gain);
-        gain.connect(rideAudioKeepAliveCtx.destination);
-        osc.start();
-        rideAudioKeepAliveOsc = osc;
-      }
-    } else if (rideAudioKeepAliveCtx.state === "suspended") {
-      rideAudioKeepAliveCtx.resume().catch(() => {});
-    }
-  } catch (_) {}
-
-  try {
-    if (!rideSilentVideoEl && document.body) {
-      const v = document.createElement("video");
-      v.muted = true;
-      v.playsInline = true;
-      v.loop = true;
-      v.style.cssText = "position:fixed;width:1px;height:1px;opacity:0.001;pointer-events:none;bottom:0;right:0;";
-      v.src = "data:video/mp4;base64,AAAAIGZ0eXBpc29tAAACAGlzb21pc28yYXZjMW1wNDEAAAAIZnJlZQAAAu1tZGF0";
-      document.body.appendChild(v);
-      rideSilentVideoEl = v;
-      v.play().catch(() => {});
-    } else if (rideSilentVideoEl && rideSilentVideoEl.paused) {
-      rideSilentVideoEl.play().catch(() => {});
-    }
-  } catch (_) {}
-}
-
-function stopRideKeepAliveMedia() {
-  try {
-    if (rideWakeLock && !rideWakeLock.released) {
-      rideWakeLock.release().catch(() => {});
-    }
-  } catch (_) {}
-  rideWakeLock = null;
-
-  try {
-    if (rideAudioKeepAliveOsc) {
-      rideAudioKeepAliveOsc.stop();
-      rideAudioKeepAliveOsc.disconnect();
-    }
-  } catch (_) {}
-  rideAudioKeepAliveOsc = null;
-
-  try {
-    if (rideAudioKeepAliveCtx && rideAudioKeepAliveCtx.state !== "closed") {
-      rideAudioKeepAliveCtx.close().catch(() => {});
-    }
-  } catch (_) {}
-  rideAudioKeepAliveCtx = null;
-
-  try {
-    if (rideSilentVideoEl) {
-      rideSilentVideoEl.pause();
-      rideSilentVideoEl.remove();
-    }
-  } catch (_) {}
-  rideSilentVideoEl = null;
-}
-
-function ensureGpsWatcherStillAliveDuringRide() {
-  if (!isRideActiveSession()) return;
-  if (state.bus?.mode === "gps" && realGpsWatchId === null && navigator.geolocation) {
-    realGpsWatchId = navigator.geolocation.watchPosition(
-      async (pos) => {
-        const lat = Number(pos?.coords?.latitude);
-        const lng = Number(pos?.coords?.longitude);
-        if (!Number.isNaN(lat) && !Number.isNaN(lng)) {
-          lastRealGpsAccuracyM = Number.isNaN(Number(pos?.coords?.accuracy)) ? null : Number(pos.coords.accuracy);
-          const spdMs = Number(pos?.coords?.speed);
-          lastRealGpsSpeedKmh = (!Number.isNaN(spdMs) && spdMs >= 0) ? spdMs * 3.6 : null;
-          setRealGpsDetailUI("Segnale GPS reale attivo e sincronizzato");
-          await persistBusLocation(lat, lng, "gps");
-        }
-      },
-      () => {},
-      { enableHighAccuracy: true, maximumAge: 0, timeout: 15000 }
-    );
-  }
-}
-
-async function emitRideHeartbeat() {
-  if (!isRideActiveSession()) {
-    stopRideKeepAliveMedia();
-    return;
-  }
-  saveLocalFallback();
-  saveRideSessionSnapshot();
-  await requestRideWakeLock();
-  ensureGpsWatcherStillAliveDuringRide();
-  await ensureFirebaseAlive(false);
-
-  const hbPayload = {
-    corsaAttiva: state.corsa,
-    statoCorsa: state.corsaStato || "in_corso",
-    busMode: state.bus?.mode || "off",
-    lat: Number(state.bus?.lat ?? 41.9942),
-    lng: Number(state.bus?.lng ?? 13.0165),
-    heartbeatAt: new Date().toISOString()
-  };
-  if (rtdb) {
-    try {
-      await rtdb.ref("scuolabus/corsaHeartbeat").set(hbPayload);
-    } catch (_) {}
-  }
-}
-
-function startRideStayConnectedLoop() {
-  restoreRideSessionSnapshot();
-  requestRideWakeLock();
-  saveRideSessionSnapshot();
-
-  if (rideHeartbeatTimer) clearInterval(rideHeartbeatTimer);
-  rideHeartbeatTimer = setInterval(() => {
-    emitRideHeartbeat();
-  }, 5000);
-
-  const unlockMediaOnce = () => {
-    if (isRideActiveSession()) {
-      startSilentMediaKeepAlive();
-      requestRideWakeLock();
-    }
-  };
-  document.addEventListener("pointerdown", unlockMediaOnce, { passive: true });
-  document.addEventListener("keydown", unlockMediaOnce, { passive: true });
-  document.addEventListener("visibilitychange", () => {
-    if (!document.hidden && isRideActiveSession()) {
-      restoreRideSessionSnapshot();
-      requestRideWakeLock();
-      startSilentMediaKeepAlive();
-      emitRideHeartbeat();
-    }
-  });
-}
-
-// Aggancia il ciclo "resta collegato fino a fine corsa" all'avvio
-document.addEventListener("DOMContentLoaded", () => {
-  startRideStayConnectedLoop();
-});
-
-// Ferma la keep-alive media solo quando viene invocata terminaCorsaFirebase
-const _origTerminaCorsaFirebase = terminaCorsaFirebase;
-terminaCorsaFirebase = async function() {
-  const res = await _origTerminaCorsaFirebase.apply(this, arguments);
-  if (state.corsaStato === "terminata") {
-    stopRideKeepAliveMedia();
-    try { localStorage.removeItem(RIDE_PERSISTENCE_KEY); } catch (_) {}
-  }
-  return res;
-};
-
-
-
-/* ==========================================================================
-   FORZATURA CONNESSIONE REALTIME + RESILIENZA RETE / FIREBASE / RTDB
-   ========================================================================== */
-let connectionForceTimer = null;
-let lastConnectionAttemptAt = 0;
-
-function updateConnectionIndicatorFromNet() {
-  if (navigator.onLine === false) {
-    setDbStatusUI("warn", "Offline · Ripristino automatico...");
-    setRtdbBadge(false, "⚡ RTDB: Offline");
-    return false;
-  }
-  return true;
-}
-
-async function forceConnectRealtimeNow(sourceLabel = "auto") {
-  const now = Date.now();
-  if (now - lastConnectionAttemptAt < 1200 && sourceLabel !== "manual") {
-    return;
-  }
-  lastConnectionAttemptAt = now;
-
-  if (!updateConnectionIndicatorFromNet()) {
-    return;
-  }
-
-  try {
-    if (typeof firebase === "undefined") {
-      setDbStatusUI("warn", "SDK Firebase in caricamento...");
-      return;
-    }
-
-    if (!firebase.apps.length || !db) {
-      initFirebase(true);
-    }
-
-    if (!rtdb && firebaseReady && typeof firebase.database === "function") {
-      initRealtimeDatabaseSync();
-    }
-
-    if (rtdb) {
-      try { rtdb.goOnline(); } catch (_) {}
-      attachRtdbConnectionWatcher();
-      if (!rtdbListenersStarted) {
-        startRealtimeDatabaseListeners();
-      }
-      try {
-        await rtdb.ref("scuolabus/ping").set({
-          from: sourceLabel,
-          at: new Date().toISOString()
-        });
-      } catch (_) {}
-    }
-
-    if (db) {
-      try { await db.enableNetwork(); } catch (_) {}
-      if (!listenersStarted) {
-        startFirestoreListeners();
-      }
-      try {
-        const snap = await db.collection("config").doc("corsa").get({ source: "server" });
-        if (snap && snap.exists) {
-          const d = snap.data() || {};
-          if (d.corsaAttiva) state.corsa = d.corsaAttiva;
-          if (d.statoCorsa || d.corsaStato) state.corsaStato = d.statoCorsa || d.corsaStato;
-          if (d.terminataAt !== undefined) state.corsaTerminataAt = d.terminataAt || null;
-          saveLocalFallback();
-          renderCorsaBanner();
-        }
-      } catch (_) {}
-    }
-
-    if (firebaseReady && (db || rtdb)) {
-      setDbStatusUI("ok", `Realtime (${FIREBASE_CONFIG.projectId})`);
-      setRtdbBadge(true, "⚡ RTDB: Connesso");
-    } else {
-      setDbStatusUI("warn", "Connessione Realtime in corso...");
-      setRtdbBadge(false, "⚡ RTDB: Riconnessione...");
-    }
-  } catch (err) {
-    console.warn("Tentativo forzatura connessione:", err);
-    setDbStatusUI("warn", "Riconnessione Realtime...");
-    setRtdbBadge(false, "⚡ RTDB: Riconnessione...");
-  }
-}
-
-function injectQuickReconnectButton() {
-  const statusBox = document.getElementById("db-status");
-  if (!statusBox || document.getElementById("btn-force-reconnect")) return;
-  const btn = document.createElement("button");
-  btn.type = "button";
-  btn.id = "btn-force-reconnect";
-  btn.title = "Forza connessione Realtime ora";
-  btn.textContent = "↻ Connetti";
-  btn.className = "ml-1 text-[11px] font-bold bg-amber-400 hover:bg-amber-300 text-slate-950 px-2 py-0.5 rounded-full transition cursor-pointer";
-  btn.addEventListener("click", (e) => {
-    e.preventDefault();
-    e.stopPropagation();
-    btn.textContent = "⏳...";
-    forceConnectRealtimeNow("manual").finally(() => {
-      setTimeout(() => { btn.textContent = "↻ Connetti"; }, 600);
-    });
-  });
-  statusBox.appendChild(btn);
-}
-
-function startAggressiveConnectionLoop() {
-  injectQuickReconnectButton();
-  forceConnectRealtimeNow("boot");
-  setTimeout(() => forceConnectRealtimeNow("boot-1.5s"), 1500);
-  setTimeout(() => forceConnectRealtimeNow("boot-4s"), 4000);
-
-  if (connectionForceTimer) clearInterval(connectionForceTimer);
-  connectionForceTimer = setInterval(() => {
-    forceConnectRealtimeNow("interval");
-  }, 4000);
-
-  window.addEventListener("online", () => forceConnectRealtimeNow("online"));
-  window.addEventListener("focus", () => forceConnectRealtimeNow("focus"));
-  document.addEventListener("visibilitychange", () => {
-    if (!document.hidden) {
-      forceConnectRealtimeNow("visible");
-    }
-  });
-  document.addEventListener("pointerdown", () => {
-    const txt = (document.getElementById("db-text")?.textContent || "").toLowerCase();
-    if (txt.includes("attesa") || txt.includes("non connesso") || txt.includes("riconnessione") || txt.includes("offline")) {
-      forceConnectRealtimeNow("tap-retry");
-    }
-  }, { passive: true });
-}
-
-document.addEventListener("DOMContentLoaded", () => {
-  startAggressiveConnectionLoop();
-});
-
-
 async function resetLocalCache() {
   if (!confirm("Svuotare eventuali dati residui del browser e riallineare con Firebase Realtime?")) return;
   try {
     localStorage.removeItem(LOCAL_STORAGE_KEY);
     localStorage.removeItem(RUN_MEMORY_STORAGE_KEY);
+    localStorage.removeItem(RIDE_PERSISTENCE_KEY);
     localStorage.removeItem(ADMIN_PIN_STORAGE_KEY);
     localStorage.removeItem(DRIVER_PIN_STORAGE_KEY);
   } catch (_) {}
@@ -3405,6 +2856,94 @@ async function resetLocalCache() {
   if (firebaseReady && db) await seedFirestoreIfEmpty();
   renderAll();
   updateMapAndETA();
+}
+
+function renderAll() {
+  renderCorsaBanner();
+  renderStopSelects();
+  renderParentDashboard();
+  renderDriverGpsStatus();
+  renderDriverViews();
+  renderComuneViews();
+}
+
+async function requestRideWakeLock() {
+  if (!isRideActiveSession() || document.hidden) return;
+  try {
+    if ("wakeLock" in navigator && navigator.wakeLock && typeof navigator.wakeLock.request === "function") {
+      if (!rideWakeLock || rideWakeLock.released) {
+        rideWakeLock = await navigator.wakeLock.request("screen");
+      }
+    }
+  } catch (_) {}
+}
+
+async function emitRideHeartbeat() {
+  if (!isRideActiveSession()) return;
+  saveLocalFallback();
+  saveRideSessionSnapshot();
+  await requestRideWakeLock();
+  await ensureFirebaseAlive(false);
+  if (rtdb) {
+    try {
+      await rtdb.ref("scuolabus/corsaHeartbeat").set({
+        corsaAttiva: state.corsa,
+        statoCorsa: state.corsaStato || "in_corso",
+        busMode: state.bus?.mode || "off",
+        lat: Number(state.bus?.lat ?? 41.9942),
+        lng: Number(state.bus?.lng ?? 13.0165),
+        heartbeatAt: new Date().toISOString()
+      });
+    } catch (_) {}
+  }
+}
+
+function startBackgroundLoops() {
+  injectQuickReconnectButton();
+  restoreRideSessionSnapshot();
+  ensureRandomQrCodesForAllStudents(false);
+  ensureParentPinsForAllStudents(false);
+  renderAll();
+  switchRole(state.role || "genitori");
+
+  if (!firebaseReady) initFirebase(true);
+  if (firebaseReady && db) seedFirestoreIfEmpty();
+  forceConnectRealtimeNow("boot");
+
+  if (fbKeepAliveInterval) clearInterval(fbKeepAliveInterval);
+  fbKeepAliveInterval = setInterval(() => {
+    if (navigator.onLine !== false) ensureFirebaseAlive(false);
+  }, 10000);
+
+  if (connectionForceTimer) clearInterval(connectionForceTimer);
+  connectionForceTimer = setInterval(() => {
+    forceConnectRealtimeNow("interval");
+  }, 5000);
+
+  if (rideHeartbeatTimer) clearInterval(rideHeartbeatTimer);
+  rideHeartbeatTimer = setInterval(() => {
+    emitRideHeartbeat();
+  }, 6000);
+
+  window.addEventListener("online", () => forceConnectRealtimeNow("online"));
+  window.addEventListener("focus", () => forceConnectRealtimeNow("focus"));
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden) {
+      restoreRideSessionSnapshot();
+      requestRideWakeLock();
+      forceConnectRealtimeNow("visible");
+    }
+  });
+  window.addEventListener("pagehide", () => {
+    saveLocalFallback();
+    saveRideSessionSnapshot();
+  });
+}
+
+if (document.readyState === "loading") {
+  document.addEventListener("DOMContentLoaded", startBackgroundLoops);
+} else {
+  startBackgroundLoops();
 }
 </script>
 </body>
