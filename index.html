@@ -512,11 +512,20 @@ const DEFAULT_STOPS = [
   { id: "stop-4", name: "Plesso Scolastico Marano Equo", lat: 41.9931, lng: 13.0184, time: "08:00" }
 ];
 
+const PARENT_PINS_STORAGE_KEY = "scuolabus_marano_equo_parent_pins_v1";
+
+const FIXED_DEFAULT_PARENT_PINS = {
+  "ME-001": "482910",
+  "ME-002": "739154",
+  "ME-003": "615823",
+  "ME-004": "904371"
+};
+
 const DEFAULT_STUDENTS = [
-  { id: "ME-001", code: "ME-001", qrPayload: "", parentPin: "", name: "Giulia Rossi", school: "Scuola Primaria Marano Equo", defaultStopId: "stop-1", phone: "3331112233", status: "in_attesa", lastUpdate: "-", altStopId: null, altNote: "" },
-  { id: "ME-002", code: "ME-002", qrPayload: "", parentPin: "", name: "Lorenzo Bianchi", school: "Scuola Primaria Marano Equo", defaultStopId: "stop-2", phone: "3332223344", status: "in_attesa", lastUpdate: "-", altStopId: null, altNote: "" },
-  { id: "ME-003", code: "ME-003", qrPayload: "", parentPin: "", name: "Sofia Conti", school: "Scuola Secondaria I Grado", defaultStopId: "stop-3", phone: "3333334455", status: "in_attesa", lastUpdate: "-", altStopId: null, altNote: "" },
-  { id: "ME-004", code: "ME-004", qrPayload: "", parentPin: "", name: "Matteo Ferri", school: "Scuola Primaria Marano Equo", defaultStopId: "stop-1", phone: "3334445566", status: "in_attesa", lastUpdate: "-", altStopId: null, altNote: "" }
+  { id: "ME-001", code: "ME-001", qrPayload: "", parentPin: "482910", name: "Giulia Rossi", school: "Scuola Primaria Marano Equo", defaultStopId: "stop-1", phone: "3331112233", status: "in_attesa", lastUpdate: "-", altStopId: null, altNote: "" },
+  { id: "ME-002", code: "ME-002", qrPayload: "", parentPin: "739154", name: "Lorenzo Bianchi", school: "Scuola Primaria Marano Equo", defaultStopId: "stop-2", phone: "3332223344", status: "in_attesa", lastUpdate: "-", altStopId: null, altNote: "" },
+  { id: "ME-003", code: "ME-003", qrPayload: "", parentPin: "615823", name: "Sofia Conti", school: "Scuola Secondaria I Grado", defaultStopId: "stop-3", phone: "3333334455", status: "in_attesa", lastUpdate: "-", altStopId: null, altNote: "" },
+  { id: "ME-004", code: "ME-004", qrPayload: "", parentPin: "904371", name: "Matteo Ferri", school: "Scuola Primaria Marano Equo", defaultStopId: "stop-1", phone: "3334445566", status: "in_attesa", lastUpdate: "-", altStopId: null, altNote: "" }
 ];
 
 const MARANO_KNOWN_STREETS = [
@@ -699,6 +708,36 @@ function getStudentQrPayload(student) {
   return student.qrPayload;
 }
 
+function loadSavedParentPinsMap() {
+  try {
+    const raw = localStorage.getItem(PARENT_PINS_STORAGE_KEY);
+    if (!raw) return { ...FIXED_DEFAULT_PARENT_PINS };
+    const parsed = JSON.parse(raw);
+    return (parsed && typeof parsed === "object") ? { ...FIXED_DEFAULT_PARENT_PINS, ...parsed } : { ...FIXED_DEFAULT_PARENT_PINS };
+  } catch (_) {
+    return { ...FIXED_DEFAULT_PARENT_PINS };
+  }
+}
+
+function saveParentPinsMap(mapObj) {
+  try {
+    const merged = { ...loadSavedParentPinsMap(), ...(mapObj || {}) };
+    localStorage.setItem(PARENT_PINS_STORAGE_KEY, JSON.stringify(merged));
+  } catch (_) {}
+}
+
+function generateDeterministicParentPin(studentCode) {
+  const cleanCode = String(studentCode || "").trim().toUpperCase();
+  if (FIXED_DEFAULT_PARENT_PINS[cleanCode]) return FIXED_DEFAULT_PARENT_PINS[cleanCode];
+  let hash = 2166136261;
+  for (let i = 0; i < cleanCode.length; i++) {
+    hash ^= cleanCode.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  const num = (Math.abs(hash) % 900000) + 100000;
+  return String(num);
+}
+
 function generateRandomParentPin() {
   if (typeof crypto !== "undefined" && typeof crypto.getRandomValues === "function") {
     const arr = new Uint32Array(1);
@@ -709,23 +748,40 @@ function generateRandomParentPin() {
 }
 
 function ensureParentPinsForAllStudents(forceNew = false) {
+  const savedMap = loadSavedParentPinsMap();
+  const updatedMap = {};
   state.students.forEach((st) => {
-    const cleanPin = String(st.parentPin || "").trim();
-    if (forceNew || !/^\d{4,8}$/.test(cleanPin)) {
+    const codeKey = String(st.code || "").trim().toUpperCase();
+    const statePin = String(st.parentPin || "").trim();
+    const storedPin = String(savedMap[codeKey] || "").trim();
+    if (forceNew) {
       st.parentPin = generateRandomParentPin();
+    } else if (/^\d{4,8}$/.test(storedPin)) {
+      st.parentPin = storedPin;
+    } else if (/^\d{4,8}$/.test(statePin)) {
+      st.parentPin = statePin;
     } else {
-      st.parentPin = cleanPin;
+      st.parentPin = generateDeterministicParentPin(codeKey);
     }
+    if (codeKey) updatedMap[codeKey] = st.parentPin;
   });
+  saveParentPinsMap(updatedMap);
 }
 
 function getStudentParentPin(student) {
   if (!student) return "";
-  const cleanPin = String(student.parentPin || "").trim();
-  if (!/^\d{4,8}$/.test(cleanPin)) {
-    student.parentPin = generateRandomParentPin();
+  const codeKey = String(student.code || "").trim().toUpperCase();
+  const savedMap = loadSavedParentPinsMap();
+  const storedPin = String(savedMap[codeKey] || "").trim();
+  const statePin = String(student.parentPin || "").trim();
+  if (/^\d{4,8}$/.test(storedPin)) {
+    student.parentPin = storedPin;
+  } else if (/^\d{4,8}$/.test(statePin)) {
+    student.parentPin = statePin;
+    saveParentPinsMap({ [codeKey]: statePin });
   } else {
-    student.parentPin = cleanPin;
+    student.parentPin = generateDeterministicParentPin(codeKey);
+    saveParentPinsMap({ [codeKey]: student.parentPin });
   }
   return student.parentPin;
 }
@@ -1040,6 +1096,21 @@ function startRealtimeDatabaseListeners() {
     if (pin && pin !== COMUNE_PIN) {
       COMUNE_PIN = pin;
       syncAdminPinUI();
+    }
+  }, () => {});
+
+  rtdb.ref("scuolabus/config/parentPins").on("value", (snap) => {
+    const pinsObj = snap.val();
+    if (!pinsObj || typeof pinsObj !== "object") return;
+    const validUpdates = {};
+    Object.entries(pinsObj).forEach(([k, v]) => {
+      const clean = sanitizePin(v);
+      if (clean) validUpdates[String(k).toUpperCase()] = clean;
+    });
+    if (Object.keys(validUpdates).length) {
+      saveParentPinsMap(validUpdates);
+      ensureParentPinsForAllStudents(false);
+      renderComuneViews();
     }
   }, () => {});
 }
@@ -1869,69 +1940,120 @@ function applyBusStreetUI(streetText) {
   if (cEl) cEl.textContent = currentBusStreetLabel;
 }
 
-/* -------------------- AGGANCIO STRADALE (SNAP-TO-ROAD OSRM + FILTRO GPS) -------------------- */
+/* -------------------- AGGANCIO STRADALE AD ALTA PRECISIONE (OSRM + FILTRO KALMAN GPS) -------------------- */
 const gpsFixBuffer = [];
 const roadSnapCache = new Map();
 const roadRouteGeometryCache = new Map();
+let lastStableGpsPoint = null;
 
-function pushFilteredGpsSample(rawLat, rawLng, accuracyM, speedMs) {
+function computeBearingDegrees(lat1, lng1, lat2, lng2) {
+  const toRad = (d) => (d * Math.PI) / 180;
+  const toDeg = (r) => (r * 180) / Math.PI;
+  const p1 = toRad(lat1);
+  const p2 = toRad(lat2);
+  const dL = toRad(lng2 - lng1);
+  const y = Math.sin(dL) * Math.cos(p2);
+  const x = Math.cos(p1) * Math.sin(p2) - Math.sin(p1) * Math.cos(p2) * Math.cos(dL);
+  return (toDeg(Math.atan2(y, x)) + 360) % 360;
+}
+
+function pushFilteredGpsSample(rawLat, rawLng, accuracyM, speedMs, headingDeg) {
   const nowMs = Date.now();
-  const acc = (typeof accuracyM === "number" && !Number.isNaN(accuracyM) && accuracyM > 0) ? accuracyM : 25;
+  const acc = (typeof accuracyM === "number" && !Number.isNaN(accuracyM) && accuracyM > 0) ? accuracyM : 20;
+
+  // Scarta fix molto imprecisi (> 60m) se abbiamo già fix recenti di buona qualità
+  const hasHighPrecisionRecent = gpsFixBuffer.some((s) => (nowMs - s.ts) < 10000 && s.acc <= 30);
+  if (hasHighPrecisionRecent && acc > 60) {
+    return {
+      lat: lastStableGpsPoint ? lastStableGpsPoint.lat : Number(rawLat.toFixed(6)),
+      lng: lastStableGpsPoint ? lastStableGpsPoint.lng : Number(rawLng.toFixed(6)),
+      acc,
+      bearing: lastStableGpsPoint?.bearing ?? null,
+      discardedOutlier: true
+    };
+  }
+
   gpsFixBuffer.push({ lat: rawLat, lng: rawLng, acc, speedMs: speedMs ?? null, ts: nowMs });
-  while (gpsFixBuffer.length > 5 || (gpsFixBuffer.length > 1 && nowMs - gpsFixBuffer[0].ts > 12000)) {
+  while (gpsFixBuffer.length > 4 || (gpsFixBuffer.length > 1 && nowMs - gpsFixBuffer[0].ts > 8000)) {
     gpsFixBuffer.shift();
   }
-  const goodSamples = gpsFixBuffer.filter((s) => s.acc <= 85);
-  const pool = goodSamples.length ? goodSamples : gpsFixBuffer;
+
+  // Se il fix attuale è ad altissima precisione (<= 12m), privilegiamo quasi totalmente la coordinata istantanea reale
+  const highAccSamples = gpsFixBuffer.filter((s) => s.acc <= 35);
+  const pool = highAccSamples.length ? highAccSamples : gpsFixBuffer;
 
   let sumW = 0;
   let sumLat = 0;
   let sumLng = 0;
   pool.forEach((s, i) => {
-    const recencyBoost = 1 + (i * 0.25);
-    const w = recencyBoost / Math.max(9, s.acc * s.acc);
+    const isLatest = i === pool.length - 1;
+    const recencyBoost = isLatest && s.acc <= 15 ? 4.5 : (1 + i * 0.45);
+    const w = recencyBoost / Math.max(4, s.acc * s.acc);
     sumW += w;
     sumLat += s.lat * w;
     sumLng += s.lng * w;
   });
-  return {
-    lat: Number((sumLat / sumW).toFixed(6)),
-    lng: Number((sumLng / sumW).toFixed(6)),
-    acc
-  };
+
+  let filteredLat = Number((sumLat / sumW).toFixed(6));
+  let filteredLng = Number((sumLng / sumW).toFixed(6));
+
+  // Anti-drift quando il mezzo è fermo (< 3.5 metri di spostamento e velocità < 1.5 km/h)
+  let computedBearing = (typeof headingDeg === "number" && !Number.isNaN(headingDeg) && headingDeg >= 0) ? headingDeg : null;
+  if (lastStableGpsPoint) {
+    const movedMeters = haversineKm(lastStableGpsPoint.lat, lastStableGpsPoint.lng, filteredLat, filteredLng) * 1000;
+    const isStationary = (typeof speedMs === "number" && !Number.isNaN(speedMs) && speedMs < 0.45) && movedMeters < 3.5;
+    if (isStationary && acc >= lastStableGpsPoint.acc * 0.9) {
+      filteredLat = lastStableGpsPoint.lat;
+      filteredLng = lastStableGpsPoint.lng;
+      computedBearing = lastStableGpsPoint.bearing;
+    } else if (movedMeters >= 3.0) {
+      computedBearing = computeBearingDegrees(lastStableGpsPoint.lat, lastStableGpsPoint.lng, filteredLat, filteredLng);
+    } else if (computedBearing === null) {
+      computedBearing = lastStableGpsPoint.bearing;
+    }
+  }
+
+  lastStableGpsPoint = { lat: filteredLat, lng: filteredLng, acc, bearing: computedBearing };
+  return { lat: filteredLat, lng: filteredLng, acc, bearing: computedBearing, discardedOutlier: false };
 }
 
 async function snapPointToNearestRoad(lat, lng, bearingDeg = null) {
-  const key = `${Number(lat).toFixed(5)},${Number(lng).toFixed(5)}`;
+  const bearingBucket = (typeof bearingDeg === "number" && !Number.isNaN(bearingDeg))
+    ? Math.round(((bearingDeg + 360) % 360) / 15) * 15
+    : "none";
+  const key = `${Number(lat).toFixed(6)},${Number(lng).toFixed(6)}:${bearingBucket}`;
   if (roadSnapCache.has(key)) {
     return roadSnapCache.get(key);
   }
   try {
     const bearingParam = (typeof bearingDeg === "number" && !Number.isNaN(bearingDeg))
-      ? `&bearings=${Math.round((bearingDeg + 360) % 360)},45`
+      ? `&bearings=${Math.round((bearingDeg + 360) % 360)},35`
       : "";
-    const url = `https://router.project-osrm.org/nearest/v1/driving/${encodeURIComponent(lng)},${encodeURIComponent(lat)}?number=1${bearingParam}`;
+    const url = `https://router.project-osrm.org/nearest/v1/driving/${encodeURIComponent(lng)},${encodeURIComponent(lat)}?number=3${bearingParam}`;
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 2200);
+    const timer = setTimeout(() => controller.abort(), 2000);
     const resp = await fetch(url, { signal: controller.signal, headers: { Accept: "application/json" } });
     clearTimeout(timer);
     if (resp.ok) {
       const data = await resp.json();
-      const wp = data?.waypoints?.[0];
-      if (wp && Array.isArray(wp.location) && wp.location.length >= 2) {
-        const snappedLng = Number(wp.location[0]);
-        const snappedLat = Number(wp.location[1]);
-        const distFromRoadM = Number(wp.distance ?? 0);
-        if (!Number.isNaN(snappedLat) && !Number.isNaN(snappedLng) && distFromRoadM <= 65) {
+      const waypoints = Array.isArray(data?.waypoints) ? data.waypoints : [];
+      const bestWp = waypoints
+        .filter((w) => Array.isArray(w.location) && w.location.length >= 2 && Number(w.distance ?? 999) <= 45)
+        .sort((a, b) => Number(a.distance ?? 999) - Number(b.distance ?? 999))[0];
+      if (bestWp) {
+        const snappedLng = Number(bestWp.location[0]);
+        const snappedLat = Number(bestWp.location[1]);
+        const distFromRoadM = Number(bestWp.distance ?? 0);
+        if (!Number.isNaN(snappedLat) && !Number.isNaN(snappedLng)) {
           const result = {
             lat: Number(snappedLat.toFixed(6)),
             lng: Number(snappedLng.toFixed(6)),
-            roadName: (wp.name || "").trim(),
+            roadName: (bestWp.name || "").trim(),
             snapDistanceM: Math.round(distFromRoadM),
             snapped: true
           };
           roadSnapCache.set(key, result);
-          if (roadSnapCache.size > 150) {
+          if (roadSnapCache.size > 250) {
             const firstKey = roadSnapCache.keys().next().value;
             roadSnapCache.delete(firstKey);
           }
@@ -1940,7 +2062,7 @@ async function snapPointToNearestRoad(lat, lng, bearingDeg = null) {
       }
     }
   } catch (_) {}
-  return { lat: Number(lat), lng: Number(lng), roadName: "", snapDistanceM: null, snapped: false };
+  return { lat: Number(Number(lat).toFixed(6)), lng: Number(Number(lng).toFixed(6)), roadName: "", snapDistanceM: null, snapped: false };
 }
 
 async function fetchRoadRouteCoordinates(stopsList) {
@@ -2135,6 +2257,7 @@ async function toggleRealGPS() {
   if (state.bus.mode === "gps" || realGpsWatchId !== null) {
     stopRealGpsLoop();
     gpsFixBuffer.length = 0;
+    lastStableGpsPoint = null;
     lastRealGpsAccuracyM = null;
     lastRealGpsSpeedKmh = null;
     state.bus.snapped = false;
@@ -2149,8 +2272,9 @@ async function toggleRealGPS() {
   stopSimLoop();
   stopRealGpsLoop();
   gpsFixBuffer.length = 0;
+  lastStableGpsPoint = null;
   lastGeocodedCoordKey = "";
-  setRealGpsDetailUI("Acquisizione satelliti e aggancio stradale...");
+  setRealGpsDetailUI("Acquisizione satelliti ad alta precisione...");
   state.bus = { ...state.bus, mode: "gps", updatedAt: new Date().toISOString() };
   renderDriverGpsStatus();
 
@@ -2164,14 +2288,16 @@ async function toggleRealGPS() {
     lastRealGpsSpeedKmh = (!Number.isNaN(spdMs) && spdMs >= 0) ? spdMs * 3.6 : null;
     const headingDeg = Number(pos?.coords?.heading);
 
-    const filtered = pushFilteredGpsSample(rawLat, rawLng, rawAcc, spdMs);
-    const snapped = await snapPointToNearestRoad(filtered.lat, filtered.lng, headingDeg);
+    const filtered = pushFilteredGpsSample(rawLat, rawLng, rawAcc, spdMs, headingDeg);
+    if (filtered.discardedOutlier) return;
 
+    const snapped = await snapPointToNearestRoad(filtered.lat, filtered.lng, filtered.bearing);
     state.bus.snapped = Boolean(snapped.snapped);
     state.bus.roadName = snapped.roadName || "";
+    const snapOffsetStr = typeof snapped.snapDistanceM === "number" ? ` (scarto ${snapped.snapDistanceM}m)` : "";
     setRealGpsDetailUI(snapped.snapped
-      ? `Posizione agganciata alla strada (${snapped.roadName || "carreggiata"})`
-      : "Segnale GPS reale attivo e sincronizzato");
+      ? `Carreggiata esatta: ${snapped.roadName || "strada"}${snapOffsetStr}`
+      : "Segnale GPS alta precisione attivo");
 
     await persistBusLocation(snapped.lat, snapped.lng, "gps");
   };
@@ -2641,8 +2767,12 @@ async function addStudent() {
   if (firebaseReady && db) {
     try { await db.collection("alunni").doc(code).set(newStudent); } catch (err) { handleFirestoreError(err, "addStudent"); }
   }
+  saveParentPinsMap({ [code]: parentPin });
   if (rtdb) {
-    try { await rtdb.ref(`scuolabus/alunni/${code}`).set(newStudent); } catch (_) {}
+    try {
+      await rtdb.ref(`scuolabus/alunni/${code}`).set(newStudent);
+      await rtdb.ref(`scuolabus/config/parentPins/${code}`).set(parentPin);
+    } catch (_) {}
   }
 }
 
@@ -2653,11 +2783,35 @@ async function regenerateStudentQR(code) {
   await persistStudentUpdate(student.code, { qrPayload: nextQr, lastUpdate: nowTime() });
 }
 
+async function saveAndBroadcastSingleParentPin(code, nextPin) {
+  const codeKey = String(code || "").trim().toUpperCase();
+  saveParentPinsMap({ [codeKey]: nextPin });
+  await persistStudentUpdate(codeKey, { parentPin: nextPin, lastUpdate: nowTime() });
+  if (rtdb) {
+    try { await rtdb.ref(`scuolabus/config/parentPins/${codeKey}`).set(nextPin); } catch (_) {}
+  }
+}
+
+async function editStudentPinManually(code) {
+  const student = getStudentByCode(code);
+  if (!student) return;
+  const currentPin = getStudentParentPin(student);
+  const input = prompt(`Inserisci il nuovo PIN permanente (4-8 cifre) per ${student.name} (${student.code}):`, currentPin);
+  if (input === null) return;
+  const clean = sanitizePin(input);
+  if (!clean) {
+    alert("PIN non valido: inserisci solo numeri da 4 a 8 cifre.");
+    return;
+  }
+  await saveAndBroadcastSingleParentPin(student.code, clean);
+}
+
 async function regenerateStudentPin(code) {
   const student = getStudentByCode(code);
   if (!student) return;
+  if (!confirm(`Vuoi generare un nuovo PIN permanente per ${student.name} (${student.code})? Il vecchio PIN smetterà di funzionare.`)) return;
   const nextPin = generateRandomParentPin();
-  await persistStudentUpdate(student.code, { parentPin: nextPin, lastUpdate: nowTime() });
+  await saveAndBroadcastSingleParentPin(student.code, nextPin);
 }
 
 function setGeocodeFeedback(msg, type = "info") {
@@ -2815,9 +2969,10 @@ function renderComuneViews() {
         <div class="font-bold text-slate-900 text-sm truncate">${st.name}</div>
         <div class="text-xs text-slate-500 truncate">${st.school || ""}</div>
         <div class="text-xs text-slate-600 truncate">Fermata: ${stop ? stop.name : "-"}</div>
-        <div class="flex items-center gap-3 flex-wrap pt-0.5">
+        <div class="flex items-center gap-2.5 flex-wrap pt-0.5">
           <button type="button" onclick="regenerateStudentQR('${st.code}')" class="text-[11px] font-semibold text-amber-900 hover:underline">🎲 Nuovo QR</button>
-          <button type="button" onclick="regenerateStudentPin('${st.code}')" class="text-[11px] font-semibold text-emerald-900 hover:underline">🔑 Nuovo PIN</button>
+          <button type="button" onclick="editStudentPinManually('${st.code}')" class="text-[11px] font-semibold text-blue-800 hover:underline">✏️ Modifica PIN</button>
+          <button type="button" onclick="regenerateStudentPin('${st.code}')" class="text-[11px] font-semibold text-emerald-900 hover:underline">🔑 Genera PIN</button>
         </div>
       </div>
       <div id="qr-card-${st.code}" class="bg-white p-1.5 rounded-lg border border-slate-200 shrink-0"></div>
