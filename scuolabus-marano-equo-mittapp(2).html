@@ -1,0 +1,3800 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Scuolabus Marano Equo – MIT App & Realtime</title>
+<script src="https://cdn.tailwindcss.com"></script>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+<script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
+<!-- FIREBASE COMPAT SDK -->
+<script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-auth-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-database-compat.js"></script>
+<style>
+  .map-box { width: 100%; min-height: 360px; border-radius: 0.75rem; z-index: 10; }
+  @media print {
+    header, nav, #view-genitori, #view-autista, #comune-lock, #comune-panel > :not(:last-child), #print-area ~ button { display: none !important; }
+    body { background: #ffffff !important; }
+    #view-comune, #comune-panel, #print-area { display: grid !important; grid-template-columns: repeat(2, minmax(0, 1fr)) !important; gap: 12px !important; }
+    .qr-card { break-inside: avoid; page-break-inside: avoid; background: #ffffff !important; border: 1px solid #cbd5e1 !important; }
+  }
+</style>
+</head>
+<body class="bg-slate-50 text-slate-800 antialiased min-h-screen flex flex-col">
+<!-- TOP NAVBAR -->
+<header class="bg-slate-900 text-white shadow-md sticky top-0 z-50">
+  <div class="max-w-6xl mx-auto px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+    <div class="flex items-center gap-3">
+      <div class="bg-amber-400 text-slate-950 font-black px-3 py-1.5 rounded-xl text-lg tracking-tight shadow-sm">🚌 BUS</div>
+      <div>
+        <h1 class="font-bold text-base sm:text-lg leading-tight">Scuolabus Marano Equo</h1>
+        <p class="text-xs text-slate-400">Comune · Autista · Genitori · MIT App Inventor & Realtime</p>
+      </div>
+    </div>
+    <div class="flex items-center gap-2 flex-wrap">
+      <div id="db-status" class="flex items-center gap-2 text-xs bg-slate-800 border border-slate-700 px-3 py-1.5 rounded-full">
+        <span id="db-dot" class="w-2.5 h-2.5 rounded-full bg-amber-400 animate-pulse"></span>
+        <span id="db-text">Connessione Realtime...</span>
+      </div>
+      <span id="rt-sync-badge" class="hidden sm:inline-flex items-center gap-1.5 text-[11px] font-mono bg-emerald-950/90 text-emerald-300 border border-emerald-700/70 px-2.5 py-1 rounded-full">
+        ⚡ RTDB: In attesa
+      </span>
+    </div>
+  </div>
+  <!-- ROLE SWITCHER -->
+  <nav class="bg-slate-800/90 border-t border-slate-700/80">
+    <div class="max-w-6xl mx-auto px-4 flex gap-1 sm:gap-2 overflow-x-auto py-2">
+      <button type="button" onclick="switchRole('genitori')" id="tab-genitori" class="role-tab px-4 py-2 rounded-lg text-sm font-semibold transition flex items-center gap-2 whitespace-nowrap bg-amber-400 text-slate-950">👨‍👩‍👧 Area Genitori</button>
+      <button type="button" onclick="switchRole('autista')" id="tab-autista" class="role-tab px-4 py-2 rounded-lg text-sm font-semibold transition flex items-center gap-2 whitespace-nowrap text-slate-300 hover:bg-slate-700">🚍 Area Autista</button>
+      <button type="button" onclick="switchRole('comune')" id="tab-comune" class="role-tab px-4 py-2 rounded-lg text-sm font-semibold transition flex items-center gap-2 whitespace-nowrap text-slate-300 hover:bg-slate-700">🏛️ Area Comune</button>
+    </div>
+  </nav>
+</header>
+
+<!-- MAIN CONTAINER -->
+<main class="max-w-6xl w-full mx-auto px-4 py-6 flex-1">
+  <!-- GLOBAL BANNER CORSA ATTIVA -->
+  <div class="bg-white border border-slate-200 rounded-2xl p-4 mb-6 shadow-sm flex flex-wrap items-center justify-between gap-4">
+    <div class="flex items-center gap-3">
+      <span class="text-2xl" id="corsa-icon">🌅</span>
+      <div>
+        <div class="flex items-center gap-2 flex-wrap">
+          <span class="text-xs font-semibold uppercase tracking-wider text-slate-400">Corsa Attiva</span>
+          <span id="corsa-status-badge" class="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800">IN CORSO</span>
+          <span id="corsa-last-sync" class="text-[11px] font-mono text-slate-500">Sync RT: -</span>
+        </div>
+        <div class="font-bold text-slate-900 text-base" id="corsa-label">Andata – Mattina</div>
+      </div>
+    </div>
+    <div class="flex items-center gap-3 flex-wrap text-sm">
+      <div class="bg-slate-100 px-3 py-1.5 rounded-xl">
+        <span class="text-slate-500">Alunni iscritti:</span>
+        <strong id="stat-tot" class="text-slate-900 ml-1">0</strong>
+      </div>
+      <div class="bg-emerald-50 text-emerald-800 px-3 py-1.5 rounded-xl border border-emerald-200">
+        <span>Registrati corsa:</span>
+        <strong id="stat-reg" class="ml-1">0</strong>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== 1. AREA GENITORI ==================== -->
+  <section id="view-genitori" class="space-y-6">
+    <div class="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm">
+      <div class="flex flex-wrap items-center justify-between gap-2 mb-1">
+        <h2 class="text-lg font-bold text-slate-900">Accesso Riservato Genitori</h2>
+        <span class="text-xs font-semibold bg-emerald-50 text-emerald-800 border border-emerald-200 px-3 py-1 rounded-full">🔒 Accesso singolo per codice tessera</span>
+      </div>
+      <p class="text-sm text-slate-500 mb-4">Per tutelare la privacy di ogni famiglia, inserisci il <strong>codice tessera del tuo figlio</strong> e il <strong>PIN assegnato dall'amministratore</strong>.</p>
+      <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+        <input type="text" id="parent-code-input" onkeydown="if(event.key==='Enter') loginParent()" placeholder="Codice tessera figlio" class="border border-slate-300 rounded-xl px-3.5 py-2.5 text-sm uppercase focus:outline-none focus:ring-2 focus:ring-amber-400" />
+        <input type="password" inputmode="numeric" id="parent-pin-input" onkeydown="if(event.key==='Enter') loginParent()" placeholder="PIN genitore (dall'amministratore)" class="border border-slate-300 rounded-xl px-3.5 py-2.5 text-sm tracking-widest focus:outline-none focus:ring-2 focus:ring-amber-400" />
+        <button type="button" onclick="loginParent()" class="bg-slate-900 hover:bg-slate-800 text-white font-semibold rounded-xl px-4 py-2.5 text-sm transition">Visualizza Stato del Figlio</button>
+      </div>
+      <p id="parent-login-error" class="hidden text-xs font-semibold text-rose-700 bg-rose-50 border border-rose-200 rounded-xl px-3.5 py-2 mt-3"></p>
+    </div>
+
+    <div id="parent-dashboard" class="hidden grid-cols-1 lg:grid-cols-3 gap-6">
+      <!-- Scheda Alunno -->
+      <div class="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm space-y-4">
+        <div class="flex items-start justify-between">
+          <div>
+            <span id="p-badge-code" class="text-xs font-mono font-bold bg-amber-100 text-amber-900 px-2.5 py-1 rounded-lg">ME-001</span>
+            <h3 id="p-name" class="text-xl font-bold text-slate-900 mt-2">Nome Alunno</h3>
+            <p id="p-school" class="text-sm text-slate-500">Scuola Primaria</p>
+          </div>
+        </div>
+        <div class="border-t border-slate-100 pt-3 space-y-2 text-sm">
+          <div class="flex justify-between">
+            <span class="text-slate-500">Fermata abituale:</span>
+            <span id="p-stop" class="font-semibold text-slate-800 text-right">-</span>
+          </div>
+          <div id="p-alt-stop-row" class="hidden justify-between bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-1.5">
+            <span class="text-amber-900 font-medium text-xs">⚠️ Discesa oggi:</span>
+            <span id="p-alt-stop-val" class="font-bold text-amber-950 text-xs text-right">-</span>
+          </div>
+          <div class="flex justify-between">
+            <span class="text-slate-500">Stato corsa attuale:</span>
+            <span id="p-status" class="font-bold text-amber-600">In attesa</span>
+          </div>
+          <div class="flex justify-between">
+            <span class="text-slate-500">Ultimo aggiornamento:</span>
+            <span id="p-time" class="text-slate-700">-</span>
+          </div>
+        </div>
+
+        <!-- CAMBIO FERMATA ECCEZIONALE -->
+        <div class="bg-amber-50/80 border border-amber-200 rounded-xl p-3.5 space-y-2.5">
+          <div class="flex items-center justify-between">
+            <span class="text-xs font-bold text-amber-950 uppercase tracking-wide">📍 Cambio Fermata Eccezionale</span>
+          </div>
+          <p class="text-xs text-amber-800">Solo per oggi e solo tra le fermate ufficiali del percorso dello scuolabus:</p>
+          <select id="p-alt-stop-select" class="w-full border border-amber-300 rounded-lg px-2.5 py-2 text-xs bg-white font-medium text-slate-800 focus:outline-none focus:ring-2 focus:ring-amber-400"></select>
+          <input type="text" id="p-alt-note" placeholder="Nota per l'autista (es. Oggi scende dalla nonna)" class="w-full border border-amber-300 rounded-lg px-2.5 py-1.5 text-xs bg-white focus:outline-none focus:ring-2 focus:ring-amber-400" />
+          <div class="flex gap-2">
+            <button type="button" onclick="sendExceptionalStop()" class="flex-1 bg-amber-500 hover:bg-amber-600 text-slate-950 font-bold py-2 px-3 rounded-lg text-xs transition shadow-sm">Invia all'Autista</button>
+            <button type="button" id="btn-cancel-alt-stop" onclick="cancelExceptionalStop()" class="hidden bg-white hover:bg-rose-50 text-rose-700 border border-rose-200 font-semibold py-2 px-2.5 rounded-lg text-xs transition">Annulla</button>
+          </div>
+          <p id="p-alt-feedback" class="text-xs font-semibold text-emerald-700 hidden"></p>
+        </div>
+
+        <div class="bg-blue-50 border border-blue-200 rounded-xl p-3.5 space-y-1.5">
+          <div class="text-xs font-semibold text-blue-700 uppercase">Arrivo stimato alla fermata</div>
+          <div id="p-eta" class="text-lg font-extrabold text-blue-950 mt-0.5">In calcolo...</div>
+          <div id="p-dist" class="text-xs text-blue-700 mt-0.5">Posizione GPS live</div>
+          <div id="p-gps-last-fix" class="text-[11px] text-blue-800 font-medium">🕒 Ultimo fix GPS: In attesa</div>
+          <div class="pt-1.5 mt-1.5 border-t border-blue-200/80 text-xs text-blue-950">
+            <span class="font-semibold text-blue-800">🛣️ Strada attuale bus:</span>
+            <span id="p-bus-street" class="font-bold">In rilevazione...</span>
+          </div>
+        </div>
+
+        <div id="p-prox-alert-box" class="bg-emerald-50 border border-emerald-200 rounded-xl p-3.5 space-y-2 transition">
+          <div class="flex items-center justify-between gap-2">
+            <span class="text-xs font-bold text-emerald-900 uppercase">🔔 Avviso entro 500 metri</span>
+            <span id="p-prox-status" class="text-[11px] font-bold px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800">Attivo</span>
+          </div>
+          <p id="p-prox-message" class="text-xs text-emerald-950 font-medium">Ti avviseremo quando lo scuolabus sarà a 500 m o meno dalla fermata scelta.</p>
+          <div class="flex items-center justify-between gap-2 pt-1">
+            <button type="button" id="btn-enable-browser-notif" onclick="requestParentProximityNotificationPermission()" class="text-[11px] font-semibold bg-white hover:bg-emerald-100 text-emerald-900 border border-emerald-300 px-2.5 py-1 rounded-lg transition">🔔 Abilita Notifiche</button>
+            <button type="button" onclick="resetProximityAlertTrigger()" class="text-[11px] font-semibold bg-white hover:bg-slate-100 text-slate-700 border border-slate-200 px-2.5 py-1 rounded-lg transition">↺ Ripristina Avviso</button>
+          </div>
+        </div>
+
+        <div class="pt-2 flex flex-col items-center border-t border-slate-100">
+          <span class="text-xs text-slate-400 mb-2">QR Code personale alunno</span>
+          <div id="p-qrcode" class="p-2 bg-white border border-slate-200 rounded-xl flex items-center justify-center min-h-[126px] min-w-[126px]"></div>
+        </div>
+      </div>
+
+      <!-- Mappa Live -->
+      <div class="lg:col-span-2 bg-white rounded-2xl border border-slate-200 p-5 shadow-sm flex flex-col">
+        <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
+          <div>
+            <h3 class="font-bold text-slate-900">Posizione Scuolabus & Percorso Live</h3>
+            <p class="text-xs text-slate-500">Marano Equo (RM) · Aggiornamento realtime su Firebase</p>
+          </div>
+          <div class="flex items-center gap-1.5 flex-wrap">
+            <button type="button" onclick="centerMapOnBus()" class="text-xs font-semibold bg-amber-100 hover:bg-amber-200 text-amber-950 px-2.5 py-1 rounded-full transition">🎯 Centra Bus</button>
+            <button type="button" onclick="switchMapTileLayer('voyager')" class="text-xs font-semibold bg-slate-100 hover:bg-slate-200 text-slate-700 px-2.5 py-1 rounded-full transition">🗺️ Strade</button>
+            <button type="button" onclick="switchMapTileLayer('osm')" class="text-xs font-semibold bg-slate-100 hover:bg-slate-200 text-slate-700 px-2.5 py-1 rounded-full transition">🌍 OSM</button>
+            <span id="map-tile-status" class="text-[11px] font-mono bg-slate-50 border border-slate-200 text-slate-600 px-2.5 py-1 rounded-full">Strade: in attesa</span>
+            <span id="bus-live-badge" class="text-xs font-semibold bg-slate-100 text-slate-600 px-3 py-1 rounded-full">GPS in attesa</span>
+          </div>
+        </div>
+        <div id="parent-map" class="map-box flex-1"></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ==================== 2. AREA AUTISTA ==================== -->
+  <section id="view-autista" class="hidden space-y-6">
+    <div id="autista-lock" class="bg-white rounded-2xl border border-slate-200 p-6 max-w-md mx-auto text-center shadow-sm space-y-4">
+      <div class="text-3xl">🚍</div>
+      <h2 class="text-lg font-bold text-slate-900">Accesso Riservato Autista</h2>
+      <p class="text-sm text-slate-500">Solo l'autista e il Comune possono accedere a questa sezione. Inserisci il PIN Autista impostato dal Comune.</p>
+      <input type="password" id="autista-pin" onkeydown="if(event.key==='Enter') unlockAutista()" placeholder="PIN Autista" class="w-full border border-slate-300 rounded-xl px-4 py-2 text-center text-sm tracking-widest" />
+      <button type="button" onclick="unlockAutista()" class="w-full bg-slate-900 hover:bg-slate-800 text-white font-semibold py-2.5 rounded-xl text-sm transition">Entra come Autista</button>
+    </div>
+
+    <div id="autista-panel" class="hidden space-y-6">
+      <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
+        <div class="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm space-y-4">
+          <div class="flex items-center justify-between gap-2 flex-wrap">
+            <h2 class="text-lg font-bold text-slate-900">Trasmissione GPS Scuolabus</h2>
+            <div class="flex items-center gap-1.5">
+              <span id="driver-gps-lock-badge" class="hidden text-[11px] font-bold px-2.5 py-1 rounded-full bg-sky-100 text-sky-900 border border-sky-300">🔒 Bloccato fino a Termina Corsa</span>
+              <span id="driver-gps-state" class="text-xs font-bold px-2.5 py-1 rounded-full bg-slate-100 text-slate-600">SPENTO</span>
+            </div>
+          </div>
+          <p class="text-sm text-slate-500">Una volta avviata la corsa, il GPS rimane <strong>sempre attivo in background</strong> anche se cambi app o blocchi lo schermo, finché non premi <strong>Termina Corsa</strong>.</p>
+          <div class="flex flex-wrap gap-2">
+            <button type="button" onclick="toggleRealGPS()" id="btn-real-gps" class="flex-1 bg-emerald-600 hover:bg-emerald-700 text-white font-semibold py-2.5 px-4 rounded-xl text-sm transition">📍 Avvia GPS Corsa (Sempre Attivo)</button>
+            <button type="button" onclick="toggleSimGPS()" id="btn-sim-gps" class="flex-1 bg-amber-400 hover:bg-amber-500 text-slate-950 font-semibold py-2.5 px-4 rounded-xl text-sm transition">🚌 Simula Percorso Bus</button>
+          </div>
+
+          <!-- PANNELLO RICEVITORE GPS ESTERNO SATELLITARE (BLUETOOTH / USB / NMEA) -->
+          <div class="bg-indigo-50/80 border border-indigo-200 rounded-xl p-3.5 space-y-2.5">
+            <div class="flex items-center justify-between gap-2 flex-wrap">
+              <div class="flex items-center gap-1.5">
+                <span class="text-base">🛰️</span>
+                <span class="text-xs font-bold text-indigo-950 uppercase tracking-wide">GPS Esterno Satellitare (Antenna / Bluetooth / USB)</span>
+              </div>
+              <span id="ext-gps-status-badge" class="text-[11px] font-bold px-2 py-0.5 rounded-full bg-white text-indigo-800 border border-indigo-200">Non collegato</span>
+            </div>
+            <p class="text-xs text-indigo-900">Cerca e collega un'antenna GPS esterna (es. Garmin GLO, Dual XGPS, ricevitore GNSS Bluetooth/USB) al telefono dell'autista per agganciare i satelliti e inviare la posizione esatta ai genitori.</p>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              <button type="button" onclick="searchAndConnectExternalBluetoothGPS()" id="btn-ext-gps-ble" class="bg-indigo-600 hover:bg-indigo-700 text-white font-semibold py-2 px-3 rounded-lg text-xs transition flex items-center justify-center gap-1.5">📡 Cerca GPS Bluetooth</button>
+              <button type="button" onclick="searchAndConnectExternalSerialGPS()" id="btn-ext-gps-serial" class="bg-slate-900 hover:bg-slate-800 text-white font-semibold py-2 px-3 rounded-lg text-xs transition flex items-center justify-center gap-1.5">🔌 Cerca GPS USB / Seriale</button>
+            </div>
+            <div id="ext-gps-telemetry" class="hidden bg-white border border-indigo-200 rounded-lg p-2.5 text-[11px] font-mono text-indigo-950 space-y-1">
+              <div id="ext-gps-device-name" class="font-bold text-indigo-900">Dispositivo: -</div>
+              <div id="ext-gps-sats">Satelliti agganciati: - · Fix: - · HDOP: -</div>
+              <div id="ext-gps-nmea-raw" class="text-[10px] text-slate-500 truncate">NMEA: In attesa pacchetti...</div>
+            </div>
+          </div>
+
+          <div class="flex flex-wrap gap-2">
+            <div class="w-full grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1 border-t border-slate-100">
+              <button type="button" onclick="setCorsaFromDriver('andata')" id="btn-driver-corsa-andata" class="px-3 py-2 rounded-xl text-xs font-bold bg-sky-100 hover:bg-sky-200 text-sky-950 border border-sky-200 transition">🌅 Corsa Andata (Mattina)</button>
+              <button type="button" onclick="setCorsaFromDriver('ritorno')" id="btn-driver-corsa-ritorno" class="px-3 py-2 rounded-xl text-xs font-bold bg-amber-100 hover:bg-amber-200 text-amber-950 border border-amber-300 transition">🌇 Corsa Ritorno (Pomeriggio)</button>
+            </div>
+            <button type="button" onclick="terminaCorsaFirebase()" id="btn-driver-end-corsa" class="w-full bg-rose-600 hover:bg-rose-700 text-white font-bold py-2.5 px-4 rounded-xl text-sm transition">🏁 Termina Corsa & Spegni GPS</button>
+          </div>
+          <div class="text-xs text-slate-500 bg-slate-50 p-3 rounded-xl space-y-1" id="driver-coords-wrap">
+            <div class="font-mono" id="driver-coords">Lat: 41.9942 · Lng: 13.0165 (Marano Equo)</div>
+            <div class="font-sans text-slate-800 font-semibold" id="driver-bus-street">🛣️ Strada attuale: In rilevazione...</div>
+            <div class="font-sans text-slate-600" id="driver-gps-last-fix">🕒 Ultimo fix GPS: In attesa di segnale</div>
+            <div class="font-sans text-slate-600" id="driver-gps-detail">📡 Stato sensore: In attesa di avvio</div>
+          </div>
+        </div>
+
+        <!-- Scanner QR Salita/Discesa -->
+        <div class="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm space-y-4">
+          <div class="flex items-center justify-between flex-wrap gap-2">
+            <h2 class="text-lg font-bold text-slate-900">Scansione QR Salita / Discesa</h2>
+            <div class="flex items-center gap-2">
+              <button type="button" onclick="document.getElementById('qr-file-input').click()" class="bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-semibold px-3 py-1.5 rounded-lg">🖼️ Foto QR</button>
+              <button type="button" onclick="toggleQRScanner()" id="btn-scanner" class="bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold px-3 py-1.5 rounded-lg">📷 Apri Fotocamera</button>
+            </div>
+            <input type="file" id="qr-file-input" accept="image/*" class="hidden" onchange="scanQRFromFile(event)" />
+          </div>
+          <div id="qr-reader" class="hidden rounded-xl overflow-hidden border border-slate-200 bg-slate-950"></div>
+          <div class="flex gap-2">
+            <input type="text" id="manual-qr-input" onkeydown="if(event.key==='Enter') processQRScan(this.value)" placeholder="Digita o scansiona codice QR" class="flex-1 border border-slate-300 rounded-xl px-3 py-2 text-sm uppercase" />
+            <button type="button" onclick="processQRScan(document.getElementById('manual-qr-input').value)" class="bg-blue-600 hover:bg-blue-700 text-white font-semibold px-4 py-2 rounded-xl text-sm">Timbra</button>
+          </div>
+          <p id="scan-feedback" class="text-xs font-medium text-slate-500">Pronto per la lettura delle tessere alunni.</p>
+          <div class="pt-2 border-t border-slate-100 space-y-2">
+            <div class="flex items-center justify-between gap-2 flex-wrap">
+              <span class="text-xs font-bold text-slate-800">⚡ Timbratura Automatica QR alla Salita</span>
+              <span id="auto-qr-mode-badge" class="text-[11px] font-bold px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800">Attiva (Forza Salita)</span>
+            </div>
+            <div class="flex flex-wrap gap-1.5">
+              <button type="button" onclick="autoBoardStudentByQR('ME-001')" class="text-xs font-semibold bg-amber-50 hover:bg-amber-100 text-amber-950 border border-amber-200 px-2.5 py-1.5 rounded-lg transition">🎫 QR Salita ME-001</button>
+              <button type="button" onclick="autoBoardStudentByQR('ME-002')" class="text-xs font-semibold bg-amber-50 hover:bg-amber-100 text-amber-950 border border-amber-200 px-2.5 py-1.5 rounded-lg transition">🎫 QR Salita ME-002</button>
+              <button type="button" onclick="autoBoardNextWaitingStudentQR()" class="text-xs font-semibold bg-emerald-600 hover:bg-emerald-700 text-white px-3 py-1.5 rounded-lg transition">⚡ Prossimo Ragazzo in Attesa</button>
+            </div>
+            <div id="auto-qr-last-ticket" class="hidden bg-slate-50 border border-slate-200 rounded-xl p-2.5 flex items-center justify-between gap-3">
+              <div class="text-xs space-y-0.5 min-w-0">
+                <div id="auto-qr-ticket-title" class="font-bold text-slate-900 truncate">-</div>
+                <div id="auto-qr-ticket-meta" class="font-mono text-[11px] text-slate-600 truncate">-</div>
+              </div>
+              <div id="auto-qr-ticket-canvas" class="bg-white p-1 rounded-lg border border-slate-200 shrink-0"></div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- AVVISI CAMBIO FERMATA ECCEZIONALE DAI GENITORI -->
+      <div id="driver-alt-stops-box" class="hidden bg-amber-50 border-2 border-amber-400 rounded-2xl p-5 shadow-sm">
+        <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
+          <div class="flex items-center gap-2">
+            <span class="text-2xl">📢</span>
+            <div>
+              <h3 class="font-bold text-amber-950 text-base">Richieste Cambio Fermata Discesa (Oggi)</h3>
+              <p class="text-xs text-amber-800">Variazioni straordinarie comunicate dai genitori su fermate del percorso.</p>
+            </div>
+          </div>
+          <span id="alt-stops-count" class="bg-amber-500 text-slate-950 font-bold text-xs px-3 py-1 rounded-full">0 variazioni</span>
+        </div>
+        <div id="driver-alt-stops-list" class="grid grid-cols-1 md:grid-cols-2 gap-3"></div>
+      </div>
+
+      <!-- ALLERTA BAMBINI MANCANTI AL RITORNO -->
+      <div id="missing-box" class="bg-rose-50 border-2 border-rose-300 rounded-2xl p-5 shadow-sm">
+        <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
+          <div class="flex items-center gap-2">
+            <span class="text-2xl">⚠️</span>
+            <div>
+              <h3 class="font-bold text-rose-950 text-base">Controllo Bambini Mancanti (Corsa di Ritorno)</h3>
+              <p class="text-xs text-rose-700">Elenco automatico degli alunni previsti al ritorno non ancora timbrati a bordo.</p>
+            </div>
+          </div>
+          <span id="missing-count" class="bg-rose-600 text-white font-bold text-xs px-3 py-1 rounded-full">0 mancanti</span>
+        </div>
+        <div id="missing-list" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3"></div>
+      </div>
+
+      <!-- Lista Completa Appello Rapido -->
+      <div class="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm">
+        <h3 class="font-bold text-slate-900 mb-3">Appello & Timbratura Rapida</h3>
+        <div class="overflow-x-auto">
+          <table class="w-full text-left text-sm">
+            <thead class="bg-slate-50 text-slate-500 text-xs uppercase">
+              <tr>
+                <th class="py-2.5 px-3">Codice</th>
+                <th class="py-2.5 px-3">Alunno</th>
+                <th class="py-2.5 px-3">Fermata Discesa</th>
+                <th class="py-2.5 px-3">Stato Corsa</th>
+                <th class="py-2.5 px-3 text-right">Azioni Rapide</th>
+              </tr>
+            </thead>
+            <tbody id="driver-students-table" class="divide-y divide-slate-100"></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ==================== 3. AREA COMUNE ==================== -->
+  <section id="view-comune" class="hidden space-y-6">
+    <div id="comune-lock" class="bg-white rounded-2xl border border-slate-200 p-6 max-w-md mx-auto text-center shadow-sm space-y-4">
+      <div class="text-3xl">🏛️</div>
+      <h2 class="text-lg font-bold text-slate-900">Accesso Riservato Comune di Marano Equo</h2>
+      <p class="text-sm text-slate-500">Gestione corse, fermate, PIN e alunni in tempo reale. Puoi entrare subito oppure verificare il PIN attivo qui sotto.</p>
+      <div class="bg-amber-50 border border-amber-200 rounded-xl px-3.5 py-2.5 text-xs text-amber-950">
+        PIN Amministratore attivo: <strong id="comune-lock-active-pin" class="font-mono text-sm">8492</strong>
+      </div>
+      <input type="text" id="comune-pin" onkeydown="if(event.key==='Enter') unlockComune()" placeholder="PIN Amministratore" class="w-full border border-slate-300 rounded-xl px-4 py-2 text-center text-sm font-mono tracking-widest" />
+      <button type="button" onclick="unlockComune()" class="w-full bg-slate-900 hover:bg-slate-800 text-white font-semibold py-2.5 rounded-xl text-sm transition">Entra come Comune</button>
+    </div>
+
+    <div id="comune-panel" class="hidden space-y-6">
+      <!-- Monitoraggio Realtime Flotta Comune -->
+      <div class="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm space-y-4">
+        <div class="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h3 class="font-bold text-slate-900 text-base">📡 Monitoraggio Realtime Scuolabus (Comune)</h3>
+            <p class="text-xs text-slate-500">Posizione live, velocità/modalità, strada attuale e riepilogo presenze sincronizzato in tempo reale.</p>
+          </div>
+          <div class="flex items-center gap-2 flex-wrap">
+            <span id="comune-live-bus-mode" class="text-xs font-bold px-3 py-1 rounded-full bg-slate-100 text-slate-700">GPS: SPENTO</span>
+            <button type="button" onclick="focusComuneMapOnBus()" class="text-xs font-semibold bg-amber-100 hover:bg-amber-200 text-amber-950 px-3 py-1 rounded-full transition">🎯 Centra Bus</button>
+          </div>
+        </div>
+        <div class="grid grid-cols-1 lg:grid-cols-3 gap-4">
+          <div class="lg:col-span-2">
+            <div id="comune-map" class="map-box"></div>
+          </div>
+          <div class="bg-slate-50 border border-slate-200 rounded-xl p-4 space-y-3 text-xs">
+            <div class="font-bold text-slate-900 uppercase tracking-wide text-[11px]">Stato Operativo Realtime</div>
+            <div class="space-y-1.5">
+              <div class="flex justify-between gap-2">
+                <span class="text-slate-500">Coordinate:</span>
+                <span id="comune-bus-coords" class="font-mono font-bold text-slate-900 text-right">41.994200, 13.016500</span>
+              </div>
+              <div class="flex justify-between gap-2">
+                <span class="text-slate-500">Strada attuale:</span>
+                <span id="comune-bus-street" class="font-bold text-slate-900 text-right">In rilevazione...</span>
+              </div>
+              <div class="flex justify-between gap-2">
+                <span class="text-slate-500">Ultimo fix:</span>
+                <span id="comune-bus-fix" class="font-mono text-slate-700 text-right">-</span>
+              </div>
+              <div class="flex justify-between gap-2">
+                <span class="text-slate-500">A bordo ora:</span>
+                <span id="comune-stat-onboard" class="font-bold text-emerald-700">0</span>
+              </div>
+              <div class="flex justify-between gap-2">
+                <span class="text-slate-500">Scesi:</span>
+                <span id="comune-stat-alighted" class="font-bold text-blue-700">0</span>
+              </div>
+              <div class="flex justify-between gap-2">
+                <span class="text-slate-500">In attesa:</span>
+                <span id="comune-stat-waiting" class="font-bold text-amber-700">0</span>
+              </div>
+            </div>
+            <div class="pt-2 border-t border-slate-200">
+              <div class="font-semibold text-slate-700 mb-1.5">Log Eventi Realtime</div>
+              <div id="comune-rt-event-log" class="space-y-1 max-h-36 overflow-y-auto font-mono text-[11px] text-slate-600">
+                <div>In attesa di aggiornamenti realtime...</div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Gestione Corse -->
+      <div class="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm flex flex-wrap items-center justify-between gap-4">
+        <div>
+          <h3 class="font-bold text-slate-900">Gestione Corsa Giornaliera</h3>
+          <p class="text-xs text-slate-500">Imposta la corsa attiva per autista e genitori oppure azzera presenze e variazioni.</p>
+        </div>
+        <div class="flex flex-wrap gap-2">
+          <button type="button" onclick="setCorsa('andata')" class="px-4 py-2 rounded-xl text-sm font-semibold bg-sky-100 text-sky-900 hover:bg-sky-200">🌅 Imposta ANDATA</button>
+          <button type="button" onclick="setCorsa('ritorno')" class="px-4 py-2 rounded-xl text-sm font-semibold bg-amber-100 text-amber-900 hover:bg-amber-200">🌇 Imposta RITORNO</button>
+          <button type="button" id="btn-comune-end-corsa" onclick="terminaCorsaFirebase()" class="px-4 py-2 rounded-xl text-sm font-semibold bg-rose-600 hover:bg-rose-700 text-white transition">🏁 Termina Corsa</button>
+          <button type="button" onclick="resetPresenze()" class="px-4 py-2 rounded-xl text-sm font-semibold bg-rose-100 text-rose-800 hover:bg-rose-200">🔄 Azzera Timbrature & Variazioni</button>
+          <button type="button" onclick="exportProjectBackupJSON()" class="px-4 py-2 rounded-xl text-sm font-semibold bg-emerald-100 text-emerald-900 hover:bg-emerald-200">💾 Esporta JSON</button>
+          <button type="button" onclick="resetLocalCache()" class="px-4 py-2 rounded-xl text-sm font-semibold bg-slate-100 text-slate-800 hover:bg-slate-200">🗑️ Reset Cache Locale</button>
+        </div>
+      </div>
+
+      <div class="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm space-y-3">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h3 class="font-bold text-slate-900">🛡️ Gestione PIN Amministratore (Comune)</h3>
+            <p class="text-xs text-slate-500">Imposta o rigenera il PIN di accesso per l'Area Comune (4-8 cifre). Valore attuale: <strong id="comune-admin-pin-display" class="font-mono text-slate-900">8492</strong></p>
+          </div>
+          <span class="text-[11px] font-semibold bg-slate-900 text-amber-300 px-2.5 py-1 rounded-full">Accesso Amministratore</span>
+        </div>
+        <div class="flex flex-wrap gap-2 items-center">
+          <input type="text" inputmode="numeric" maxlength="8" id="comune-admin-pin-input" placeholder="Nuovo PIN Amministratore" class="border border-slate-300 rounded-xl px-3.5 py-2 text-sm font-mono tracking-widest w-full sm:w-56 focus:outline-none focus:ring-2 focus:ring-amber-400" />
+          <button type="button" onclick="saveAdminPinFromComune()" class="bg-slate-900 hover:bg-slate-800 text-white font-semibold px-4 py-2 rounded-xl text-sm transition">Salva PIN Amministratore</button>
+          <button type="button" onclick="generateRandomAdminPinFromComune()" class="bg-amber-100 hover:bg-amber-200 text-amber-950 font-semibold px-3.5 py-2 rounded-xl text-sm transition">🎲 Genera Casuale</button>
+        </div>
+        <p id="comune-admin-pin-feedback" class="hidden text-xs font-semibold rounded-xl px-3 py-2"></p>
+      </div>
+
+      <div class="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm space-y-3">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h3 class="font-bold text-slate-900">🔑 Gestione PIN Autista</h3>
+            <p class="text-xs text-slate-500">Imposta o rigenera il PIN di accesso per l'Area Autista (4-8 cifre). Valore attuale: <strong id="comune-driver-pin-display" class="font-mono text-slate-900">5729</strong></p>
+          </div>
+          <span class="text-[11px] font-semibold bg-amber-100 text-amber-950 px-2.5 py-1 rounded-full">Impostato dal Comune</span>
+        </div>
+        <div class="flex flex-wrap gap-2 items-center">
+          <input type="text" inputmode="numeric" maxlength="8" id="comune-driver-pin-input" placeholder="Nuovo PIN Autista (es. 1234)" class="border border-slate-300 rounded-xl px-3.5 py-2 text-sm font-mono tracking-widest w-full sm:w-56 focus:outline-none focus:ring-2 focus:ring-amber-400" />
+          <button type="button" onclick="saveDriverPinFromComune()" class="bg-slate-900 hover:bg-slate-800 text-white font-semibold px-4 py-2 rounded-xl text-sm transition">Salva PIN Autista</button>
+          <button type="button" onclick="generateRandomDriverPinFromComune()" class="bg-amber-100 hover:bg-amber-200 text-amber-950 font-semibold px-3.5 py-2 rounded-xl text-sm transition">🎲 Genera Casuale</button>
+        </div>
+        <p id="comune-driver-pin-feedback" class="hidden text-xs font-semibold rounded-xl px-3 py-2"></p>
+      </div>
+
+      <!-- Riepilogo Variazioni Eccezionali per il Comune -->
+      <div id="comune-alt-stops-box" class="hidden bg-amber-50 border border-amber-200 rounded-2xl p-5 shadow-sm">
+        <h3 class="font-bold text-amber-950 text-sm mb-2">📋 Variazioni Fermata Eccezionali Attive Oggi</h3>
+        <div id="comune-alt-stops-list" class="space-y-2 text-xs"></div>
+      </div>
+
+      <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+        <!-- Nuovo Alunno -->
+        <div class="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm space-y-3">
+          <h3 class="font-bold text-slate-900">Aggiungi Alunno & Genera Tessera QR</h3>
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <input type="text" id="new-st-name" placeholder="Nome e Cognome" class="border border-slate-300 rounded-xl px-3 py-2 text-sm" />
+            <input type="text" id="new-st-school" placeholder="Scuola (es. Primaria Marano)" class="border border-slate-300 rounded-xl px-3 py-2 text-sm" />
+            <select id="new-st-stop" class="border border-slate-300 rounded-xl px-3 py-2 text-sm bg-white"></select>
+            <input type="tel" id="new-st-phone" placeholder="Telefono Genitore" class="border border-slate-300 rounded-xl px-3 py-2 text-sm" />
+          </div>
+          <button type="button" onclick="addStudent()" class="w-full bg-slate-900 hover:bg-slate-800 text-white font-semibold py-2.5 rounded-xl text-sm">+ Registra Alunno in Archivio</button>
+        </div>
+
+        <!-- Nuova Fermata -->
+        <div class="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm space-y-3">
+          <div class="flex items-center justify-between gap-2">
+            <h3 class="font-bold text-slate-900">Aggiungi Fermata Scuolabus</h3>
+            <span class="text-[11px] font-semibold bg-emerald-50 text-emerald-800 px-2 py-0.5 rounded-full">📍 Ricerca GPS da Via</span>
+          </div>
+          <div class="flex gap-2">
+            <input type="text" id="new-stop-name" onkeydown="if(event.key==='Enter'){event.preventDefault();lookupStopCoordsByStreet();}" placeholder="Scrivi la via o piazza (es. Via Roma, Piazza Vittorio Emanuele)" class="flex-1 border border-slate-300 rounded-xl px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-400" />
+            <button type="button" id="btn-geocode-stop" onclick="lookupStopCoordsByStreet()" class="bg-slate-900 hover:bg-slate-800 text-white font-semibold px-3.5 py-2 rounded-xl text-xs whitespace-nowrap transition">🔍 Cerca Via</button>
+          </div>
+          <div id="geocode-results-box" class="hidden bg-slate-50 border border-slate-200 rounded-xl p-2.5 space-y-1.5 text-xs"></div>
+          <div id="geocode-feedback" class="hidden text-xs font-medium rounded-lg px-2.5 py-1.5"></div>
+          <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <input type="number" step="0.000001" id="new-stop-lat" placeholder="Latitudine (auto)" class="border border-slate-300 rounded-xl px-3 py-2 text-sm bg-slate-50" />
+            <input type="number" step="0.000001" id="new-stop-lng" placeholder="Longitudine (auto)" class="border border-slate-300 rounded-xl px-3 py-2 text-sm bg-slate-50" />
+            <input type="time" id="new-stop-time" value="07:45" class="border border-slate-300 rounded-xl px-3 py-2 text-sm" />
+          </div>
+          <button type="button" onclick="addStop()" class="w-full bg-emerald-600 hover:bg-emerald-700 text-white font-semibold py-2.5 rounded-xl text-sm">+ Aggiungi Fermata al Percorso</button>
+        </div>
+      </div>
+
+      <!-- Archivio Alunni & Stampa Tessere QR -->
+      <div class="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm">
+        <div class="flex items-center justify-between mb-4">
+          <h3 class="font-bold text-slate-900">Archivio Alunni & Tessere QR</h3>
+          <button type="button" onclick="window.print()" class="bg-slate-100 hover:bg-slate-200 text-slate-800 font-semibold px-3 py-1.5 rounded-lg text-xs">🖨️ Stampa Tessere QR</button>
+        </div>
+        <div id="print-area" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4"></div>
+      </div>
+    </div>
+  </section>
+</main>
+
+<script>
+/* ==========================================================================
+   SCUOLABUS MARANO EQUO - VERSIONE RESILIENTE PER GITHUB PAGES & FIREBASE
+   ========================================================================== */
+const FIREBASE_CONFIG = {
+  apiKey: "AIzaSyChTCbZ79nWf_zN3W_P_BaFE-eU7DCgVLs",
+  authDomain: "scuolabus-marano-equo.firebaseapp.com",
+  databaseURL: "https://scuolabus-marano-equo-default-rtdb.europe-west1.firebasedatabase.app",
+  projectId: "scuolabus-marano-equo",
+  storageBucket: "scuolabus-marano-equo.firebasestorage.app",
+  messagingSenderId: "1015694353008",
+  appId: "1:1015694353008:web:f170be9eb113f4b9554ab5"
+};
+
+const LOCAL_STORAGE_KEY = "scuolabus_marano_equo_v1";
+const RUN_MEMORY_STORAGE_KEY = "scuolabus_marano_equo_run_memory_v1";
+const RIDE_PERSISTENCE_KEY = "scuolabus_marano_equo_ride_session_v1";
+const GPS_ACTIVE_LOCK_KEY = "scuolabus_marano_equo_gps_always_on_v1";
+const ADMIN_PIN_STORAGE_KEY = "scuolabus_marano_equo_admin_pin_v1";
+const DRIVER_PIN_STORAGE_KEY = "scuolabus_marano_equo_driver_pin_v1";
+
+let COMUNE_PIN = "8492";
+let currentDriverPin = "5729";
+
+const DEFAULT_STOPS = [
+  { id: "stop-1", name: "Piazza Vittorio Emanuele", lat: 41.9942, lng: 13.0165, time: "07:35" },
+  { id: "stop-2", name: "Via Roma / Bivio", lat: 41.9958, lng: 13.0148, time: "07:42" },
+  { id: "stop-3", name: "Località Colle / Fontana", lat: 41.9974, lng: 13.0192, time: "07:50" },
+  { id: "stop-4", name: "Plesso Scolastico Marano Equo", lat: 41.9931, lng: 13.0184, time: "08:00" }
+];
+
+const PARENT_PINS_STORAGE_KEY = "scuolabus_marano_equo_parent_pins_v1";
+
+const FIXED_DEFAULT_PARENT_PINS = {
+  "ME-001": "482910",
+  "ME-002": "739154",
+  "ME-003": "615823",
+  "ME-004": "904371"
+};
+
+const DEFAULT_STUDENTS = [
+  { id: "ME-001", code: "ME-001", qrPayload: "", parentPin: "482910", name: "Giulia Rossi", school: "Scuola Primaria Marano Equo", defaultStopId: "stop-1", phone: "3331112233", status: "in_attesa", lastUpdate: "-", altStopId: null, altNote: "" },
+  { id: "ME-002", code: "ME-002", qrPayload: "", parentPin: "739154", name: "Lorenzo Bianchi", school: "Scuola Primaria Marano Equo", defaultStopId: "stop-2", phone: "3332223344", status: "in_attesa", lastUpdate: "-", altStopId: null, altNote: "" },
+  { id: "ME-003", code: "ME-003", qrPayload: "", parentPin: "615823", name: "Sofia Conti", school: "Scuola Secondaria I Grado", defaultStopId: "stop-3", phone: "3333334455", status: "in_attesa", lastUpdate: "-", altStopId: null, altNote: "" },
+  { id: "ME-004", code: "ME-004", qrPayload: "", parentPin: "904371", name: "Matteo Ferri", school: "Scuola Primaria Marano Equo", defaultStopId: "stop-1", phone: "3334445566", status: "in_attesa", lastUpdate: "-", altStopId: null, altNote: "" }
+];
+
+const MARANO_KNOWN_STREETS = [
+  { label: "Piazza Vittorio Emanuele, Marano Equo", lat: 41.994200, lng: 13.016500 },
+  { label: "Via Roma, Marano Equo", lat: 41.995800, lng: 13.014800 },
+  { label: "Località Colle / Fontana, Marano Equo", lat: 41.997400, lng: 13.019200 },
+  { label: "Plesso Scolastico / Via della Scuola, Marano Equo", lat: 41.993100, lng: 13.018400 },
+  { label: "Via Sublacense, Marano Equo", lat: 41.991800, lng: 13.014200 },
+  { label: "Via Nazionale, Marano Equo", lat: 41.993600, lng: 13.015600 },
+  { label: "Via San Rocco, Marano Equo", lat: 41.995100, lng: 13.017600 }
+];
+
+const state = {
+  role: "genitori",
+  corsa: "andata",
+  corsaStato: "in_corso",
+  corsaTerminataAt: null,
+  bus: { lat: 41.9942, lng: 13.0165, mode: "off", updatedAt: null },
+  stops: DEFAULT_STOPS.map((s) => ({ ...s })),
+  students: DEFAULT_STUDENTS.map((s) => ({ ...s })),
+  selectedStudentCode: null,
+  autistaUnlocked: false,
+  comuneUnlocked: false
+};
+
+let db = null;
+let rtdb = null;
+let firebaseReady = false;
+let listenersStarted = false;
+let rtdbListenersStarted = false;
+let rtdbConnectedListenerAttached = false;
+let firestoreUnsubs = [];
+let fbKeepAliveInterval = null;
+let connectionForceTimer = null;
+let rideHeartbeatTimer = null;
+let rideWakeLock = null;
+let fbReconnectInFlight = false;
+let lastConnectionAttemptAt = 0;
+const rtEventHistory = [];
+
+let parentMap = null;
+let busMarker = null;
+let stopsLayerGroup = null;
+let routePolyline = null;
+let studentStopMarker = null;
+let currentTileLayer = null;
+let fallbackTileLayer = null;
+let currentTileMode = "voyager";
+
+let comuneMap = null;
+let comuneBusMarker = null;
+let comuneStopsLayer = null;
+let comuneRoutePolyline = null;
+
+let html5QrScanner = null;
+let scannerActive = false;
+let realGpsWatchId = null;
+let simIntervalId = null;
+let simRouteIndex = 0;
+let lastRealGpsAccuracyM = null;
+let lastRealGpsSpeedKmh = null;
+let realGpsStatusText = "In attesa di avvio";
+let lastGeocodedCoordKey = "";
+let currentBusStreetLabel = "Piazza Vittorio Emanuele, Marano Equo";
+let reverseGeocodeTimer = null;
+let proximityAlertTriggeredKey = null;
+
+function nowTime() {
+  return new Date().toLocaleTimeString("it-IT", { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+}
+
+function getStopById(stopId) {
+  return state.stops.find((s) => s.id === stopId) || null;
+}
+
+function getStudentByCode(code) {
+  if (!code) return null;
+  const clean = String(code).trim().toUpperCase();
+  return state.students.find((s) => {
+    const c = String(s.code || "").toUpperCase();
+    const q = String(s.qrPayload || "").toUpperCase();
+    return c === clean || (q && q === clean);
+  }) || null;
+}
+
+function haversineKm(lat1, lon1, lat2, lon2) {
+  const R = 6371;
+  const toRad = (v) => (v * Math.PI) / 180;
+  const dLat = toRad(lat2 - lat1);
+  const dLon = toRad(lon2 - lon1);
+  const a = Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+    Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) *
+    Math.sin(dLon / 2) * Math.sin(dLon / 2);
+  return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+}
+
+function logRealtimeEvent(msg) {
+  const stamp = nowTime();
+  rtEventHistory.unshift(`[${stamp}] ${msg}`);
+  if (rtEventHistory.length > 25) rtEventHistory.pop();
+  const logEl = document.getElementById("comune-rt-event-log");
+  if (logEl) {
+    logEl.innerHTML = rtEventHistory.map((item) => `<div class="py-0.5 border-b border-slate-100 last:border-b-0">${item}</div>`).join("");
+  }
+  const syncEl = document.getElementById("corsa-last-sync");
+  if (syncEl) syncEl.textContent = `Sync RT: ${stamp}`;
+}
+
+function setRtdbBadge(connected, label = "") {
+  const badge = document.getElementById("rt-sync-badge");
+  if (!badge) return;
+  badge.classList.remove("hidden");
+  if (connected) {
+    badge.className = "hidden sm:inline-flex items-center gap-1.5 text-[11px] font-mono bg-emerald-950/90 text-emerald-300 border border-emerald-700/70 px-2.5 py-1 rounded-full";
+    badge.textContent = label || "⚡ RTDB: Live";
+  } else {
+    badge.className = "hidden sm:inline-flex items-center gap-1.5 text-[11px] font-mono bg-amber-950/90 text-amber-200 border border-amber-700/70 px-2.5 py-1 rounded-full";
+    badge.textContent = label || "⚡ RTDB: Riconnessione...";
+  }
+}
+
+function setDbStatusUI(statusType, message) {
+  const dot = document.getElementById("db-dot");
+  const text = document.getElementById("db-text");
+  if (dot) {
+    dot.className = statusType === "ok"
+      ? "w-2.5 h-2.5 rounded-full bg-emerald-400"
+      : "w-2.5 h-2.5 rounded-full bg-amber-400 animate-pulse";
+  }
+  if (text) text.textContent = message;
+}
+
+function generateRandomUniqueQrCode(existingCodes = []) {
+  const used = new Set((Array.isArray(existingCodes) ? existingCodes : []).map((c) => String(c || "").trim().toUpperCase()).filter(Boolean));
+  const alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+  const randChunk = (len) => {
+    let out = "";
+    if (typeof crypto !== "undefined" && typeof crypto.getRandomValues === "function") {
+      const arr = new Uint32Array(len);
+      crypto.getRandomValues(arr);
+      for (let i = 0; i < len; i++) out += alphabet[arr[i] % alphabet.length];
+      return out;
+    }
+    for (let i = 0; i < len; i++) out += alphabet[Math.floor(Math.random() * alphabet.length)];
+    return out;
+  };
+  let candidate = "";
+  let attempts = 0;
+  do {
+    candidate = `${randChunk(4)}-${randChunk(4)}`;
+    attempts += 1;
+  } while (used.has(candidate) && attempts < 1000);
+  return candidate || `ME-${Date.now().toString(36).toUpperCase()}`;
+}
+
+function ensureRandomQrCodesForAllStudents(forceNew = false) {
+  const assigned = new Set();
+  state.students.forEach((st) => {
+    const existing = String(st.qrPayload || "").trim().toUpperCase();
+    if (!forceNew && existing && !assigned.has(existing)) {
+      st.qrPayload = existing;
+      assigned.add(existing);
+    } else {
+      const nextCode = generateRandomUniqueQrCode([...assigned, st.code]);
+      st.qrPayload = nextCode;
+      assigned.add(nextCode);
+    }
+  });
+}
+
+function getStudentQrPayload(student) {
+  if (!student) return "";
+  const used = state.students.filter((s) => s !== student && s.qrPayload).map((s) => String(s.qrPayload).trim().toUpperCase());
+  const cur = String(student.qrPayload || "").trim().toUpperCase();
+  if (!cur || used.includes(cur)) {
+    student.qrPayload = generateRandomUniqueQrCode([...used, student.code]);
+  } else {
+    student.qrPayload = cur;
+  }
+  return student.qrPayload;
+}
+
+function loadSavedParentPinsMap() {
+  try {
+    const raw = localStorage.getItem(PARENT_PINS_STORAGE_KEY);
+    if (!raw) return { ...FIXED_DEFAULT_PARENT_PINS };
+    const parsed = JSON.parse(raw);
+    return (parsed && typeof parsed === "object") ? { ...FIXED_DEFAULT_PARENT_PINS, ...parsed } : { ...FIXED_DEFAULT_PARENT_PINS };
+  } catch (_) {
+    return { ...FIXED_DEFAULT_PARENT_PINS };
+  }
+}
+
+function saveParentPinsMap(mapObj) {
+  try {
+    const merged = { ...loadSavedParentPinsMap(), ...(mapObj || {}) };
+    localStorage.setItem(PARENT_PINS_STORAGE_KEY, JSON.stringify(merged));
+  } catch (_) {}
+}
+
+function generateDeterministicParentPin(studentCode) {
+  const cleanCode = String(studentCode || "").trim().toUpperCase();
+  if (FIXED_DEFAULT_PARENT_PINS[cleanCode]) return FIXED_DEFAULT_PARENT_PINS[cleanCode];
+  let hash = 2166136261;
+  for (let i = 0; i < cleanCode.length; i++) {
+    hash ^= cleanCode.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  const num = (Math.abs(hash) % 900000) + 100000;
+  return String(num);
+}
+
+function generateRandomParentPin() {
+  if (typeof crypto !== "undefined" && typeof crypto.getRandomValues === "function") {
+    const arr = new Uint32Array(1);
+    crypto.getRandomValues(arr);
+    return String(100000 + (arr[0] % 900000));
+  }
+  return String(Math.floor(100000 + Math.random() * 900000));
+}
+
+function ensureParentPinsForAllStudents(forceNew = false) {
+  const savedMap = loadSavedParentPinsMap();
+  const updatedMap = {};
+  state.students.forEach((st) => {
+    const codeKey = String(st.code || "").trim().toUpperCase();
+    const statePin = String(st.parentPin || "").trim();
+    const storedPin = String(savedMap[codeKey] || "").trim();
+    if (forceNew) {
+      st.parentPin = generateRandomParentPin();
+    } else if (/^\d{4,8}$/.test(storedPin)) {
+      st.parentPin = storedPin;
+    } else if (/^\d{4,8}$/.test(statePin)) {
+      st.parentPin = statePin;
+    } else {
+      st.parentPin = generateDeterministicParentPin(codeKey);
+    }
+    if (codeKey) updatedMap[codeKey] = st.parentPin;
+  });
+  saveParentPinsMap(updatedMap);
+}
+
+function getStudentParentPin(student) {
+  if (!student) return "";
+  const codeKey = String(student.code || "").trim().toUpperCase();
+  const savedMap = loadSavedParentPinsMap();
+  const storedPin = String(savedMap[codeKey] || "").trim();
+  const statePin = String(student.parentPin || "").trim();
+  if (/^\d{4,8}$/.test(storedPin)) {
+    student.parentPin = storedPin;
+  } else if (/^\d{4,8}$/.test(statePin)) {
+    student.parentPin = statePin;
+    saveParentPinsMap({ [codeKey]: statePin });
+  } else {
+    student.parentPin = generateDeterministicParentPin(codeKey);
+    saveParentPinsMap({ [codeKey]: student.parentPin });
+  }
+  return student.parentPin;
+}
+
+function isRideActiveSession() {
+  return state.corsaStato !== "terminata";
+}
+
+function buildRunMemoryPayload() {
+  return {
+    savedAt: new Date().toISOString(),
+    dayKey: new Date().toISOString().slice(0, 10),
+    corsa: state.corsa,
+    corsaStato: state.corsaStato,
+    corsaTerminataAt: state.corsaTerminataAt,
+    bus: state.bus,
+    stops: state.stops,
+    students: state.students.map((st) => ({
+      code: st.code,
+      status: st.status,
+      altStopId: st.altStopId || null,
+      altNote: st.altNote || "",
+      lastUpdate: st.lastUpdate || "-",
+      qrPayload: st.qrPayload || "",
+      parentPin: st.parentPin || ""
+    }))
+  };
+}
+
+function saveLocalFallback() {
+  try {
+    if (!isRideActiveSession()) {
+      localStorage.removeItem(RUN_MEMORY_STORAGE_KEY);
+      return;
+    }
+    localStorage.setItem(RUN_MEMORY_STORAGE_KEY, JSON.stringify(buildRunMemoryPayload()));
+  } catch (_) {}
+}
+
+function loadLocalFallback() {
+  try {
+    const raw = localStorage.getItem(RUN_MEMORY_STORAGE_KEY);
+    if (!raw) return;
+    const saved = JSON.parse(raw);
+    if (!saved || typeof saved !== "object") return;
+    const todayKey = new Date().toISOString().slice(0, 10);
+    if ((saved.dayKey && saved.dayKey !== todayKey) || saved.corsaStato === "terminata") {
+      localStorage.removeItem(RUN_MEMORY_STORAGE_KEY);
+      return;
+    }
+    if (saved.corsa) state.corsa = saved.corsa;
+    if (saved.corsaStato) state.corsaStato = saved.corsaStato;
+    if (saved.corsaTerminataAt !== undefined) state.corsaTerminataAt = saved.corsaTerminataAt || null;
+    if (saved.bus && typeof saved.bus === "object") {
+      state.bus = {
+        lat: Number(saved.bus.lat ?? state.bus.lat),
+        lng: Number(saved.bus.lng ?? state.bus.lng),
+        mode: saved.bus.mode || state.bus.mode || "off",
+        updatedAt: saved.bus.updatedAt || state.bus.updatedAt || null
+      };
+    }
+    if (Array.isArray(saved.stops) && saved.stops.length) state.stops = saved.stops;
+    if (Array.isArray(saved.students) && saved.students.length) {
+      const byCode = new Map(saved.students.map((s) => [String(s.code || "").toUpperCase(), s]));
+      state.students = state.students.map((st) => {
+        const hit = byCode.get(String(st.code || "").toUpperCase());
+        if (!hit) return st;
+        return {
+          ...st,
+          status: hit.status || st.status || "in_attesa",
+          altStopId: hit.altStopId !== undefined ? hit.altStopId : st.altStopId,
+          altNote: hit.altNote !== undefined ? hit.altNote : st.altNote,
+          lastUpdate: hit.lastUpdate || st.lastUpdate || "-",
+          qrPayload: hit.qrPayload || st.qrPayload || "",
+          parentPin: hit.parentPin || st.parentPin || ""
+        };
+      });
+    }
+  } catch (_) {}
+}
+
+function saveRideSessionSnapshot() {
+  try {
+    if (!isRideActiveSession()) {
+      localStorage.removeItem(RIDE_PERSISTENCE_KEY);
+      return;
+    }
+    localStorage.setItem(RIDE_PERSISTENCE_KEY, JSON.stringify({
+      updatedAt: new Date().toISOString(),
+      role: state.role,
+      corsa: state.corsa,
+      corsaStato: state.corsaStato,
+      selectedStudentCode: state.selectedStudentCode,
+      parentCode: (document.getElementById("parent-code-input")?.value || "").trim().toUpperCase(),
+      parentPin: (document.getElementById("parent-pin-input")?.value || "").trim(),
+      autistaUnlocked: Boolean(state.autistaUnlocked),
+      comuneUnlocked: Boolean(state.comuneUnlocked),
+      busMode: state.bus?.mode || "off",
+      busLat: state.bus?.lat ?? 41.9942,
+      busLng: state.bus?.lng ?? 13.0165
+    }));
+  } catch (_) {}
+}
+
+function restoreRideSessionSnapshot() {
+  try {
+    const raw = localStorage.getItem(RIDE_PERSISTENCE_KEY);
+    if (!raw) return;
+    const snap = JSON.parse(raw);
+    if (!snap || typeof snap !== "object" || snap.corsaStato === "terminata") {
+      localStorage.removeItem(RIDE_PERSISTENCE_KEY);
+      return;
+    }
+    if (snap.corsa) state.corsa = snap.corsa;
+    if (snap.corsaStato) state.corsaStato = snap.corsaStato;
+    if (snap.selectedStudentCode) state.selectedStudentCode = snap.selectedStudentCode;
+    if (snap.autistaUnlocked) state.autistaUnlocked = true;
+    if (snap.comuneUnlocked) state.comuneUnlocked = true;
+    if (snap.busLat !== undefined && snap.busLng !== undefined) {
+      state.bus = {
+        ...state.bus,
+        lat: Number(snap.busLat),
+        lng: Number(snap.busLng),
+        mode: snap.busMode || state.bus.mode || "off"
+      };
+    }
+    setTimeout(() => {
+      const codeInp = document.getElementById("parent-code-input");
+      const pinInp = document.getElementById("parent-pin-input");
+      if (codeInp && snap.parentCode && !codeInp.value) codeInp.value = snap.parentCode;
+      if (pinInp && snap.parentPin && !pinInp.value) pinInp.value = snap.parentPin;
+      if (state.autistaUnlocked) {
+        document.getElementById("autista-lock")?.classList.add("hidden");
+        document.getElementById("autista-panel")?.classList.remove("hidden");
+      }
+      if (state.comuneUnlocked) {
+        document.getElementById("comune-lock")?.classList.add("hidden");
+        document.getElementById("comune-panel")?.classList.remove("hidden");
+      }
+      if (state.selectedStudentCode) renderParentDashboard();
+    }, 60);
+  } catch (_) {}
+}
+
+function sanitizePin(val) {
+  const digits = String(val || "").replace(/\D+/g, "").slice(0, 8);
+  return digits.length >= 4 ? digits : null;
+}
+
+function syncDriverPinUI() {
+  const disp = document.getElementById("comune-driver-pin-display");
+  const inp = document.getElementById("comune-driver-pin-input");
+  if (disp) disp.textContent = currentDriverPin;
+  if (inp && !inp.value) inp.placeholder = `PIN attuale: ${currentDriverPin}`;
+}
+
+function loadDriverPinLocal() {
+  try {
+    const saved = sanitizePin(localStorage.getItem(DRIVER_PIN_STORAGE_KEY));
+    if (saved) currentDriverPin = saved;
+  } catch (_) {}
+  syncDriverPinUI();
+}
+
+function syncAdminPinUI() {
+  if (!COMUNE_PIN) COMUNE_PIN = "8492";
+  const disp = document.getElementById("comune-admin-pin-display");
+  const lockPinEl = document.getElementById("comune-lock-active-pin");
+  const loginInp = document.getElementById("comune-pin");
+  const inp = document.getElementById("comune-admin-pin-input");
+  if (disp) disp.textContent = COMUNE_PIN;
+  if (lockPinEl) lockPinEl.textContent = COMUNE_PIN;
+  if (loginInp && !loginInp.value) loginInp.value = COMUNE_PIN;
+  if (inp && !inp.value) inp.placeholder = `PIN attuale: ${COMUNE_PIN}`;
+}
+
+function loadAdminPinLocal() {
+  try {
+    const saved = sanitizePin(localStorage.getItem(ADMIN_PIN_STORAGE_KEY));
+    if (saved) COMUNE_PIN = saved;
+  } catch (_) {}
+  syncAdminPinUI();
+}
+
+function handleFirestoreError(err, contextLabel) {
+  console.warn(`Avviso Firestore (${contextLabel}):`, err);
+  if (!err) return;
+  if (err.code === "permission-denied") {
+    setDbStatusUI("warn", "Firestore: Permessi negati");
+  } else if (err.code === "unavailable" || err.code === "failed-precondition") {
+    setDbStatusUI("warn", "Riconnessione Realtime...");
+  }
+}
+
+function stopAllFirebaseListeners() {
+  firestoreUnsubs.forEach((unsub) => {
+    try { if (typeof unsub === "function") unsub(); } catch (_) {}
+  });
+  firestoreUnsubs = [];
+  listenersStarted = false;
+  if (rtdb) {
+    try {
+      rtdb.ref("scuolabus/corsa").off();
+      rtdb.ref("scuolabus/busLive").off();
+      rtdb.ref("scuolabus/fermate").off();
+      rtdb.ref("scuolabus/alunni").off();
+      rtdb.ref("scuolabus/config/driverPin").off();
+      rtdb.ref("scuolabus/config/adminPin").off();
+    } catch (_) {}
+  }
+  rtdbListenersStarted = false;
+}
+
+function attachRtdbConnectionWatcher() {
+  if (!rtdb || rtdbConnectedListenerAttached) return;
+  rtdbConnectedListenerAttached = true;
+  try {
+    rtdb.ref(".info/connected").on("value", (snap) => {
+      const connected = Boolean(snap.val());
+      if (connected && firebaseReady) {
+        setDbStatusUI("ok", `Realtime (${FIREBASE_CONFIG.projectId})`);
+        setRtdbBadge(true, "⚡ RTDB: Live");
+        logRealtimeEvent("Connessione Realtime Database attiva");
+      } else {
+        setRtdbBadge(false, "⚡ RTDB: Riconnessione...");
+        if (navigator.onLine !== false && firebaseReady) {
+          try { rtdb.goOnline(); } catch (_) {}
+        }
+      }
+    }, () => {});
+  } catch (_) {}
+}
+
+function startRealtimeDatabaseListeners() {
+  if (!rtdb || rtdbListenersStarted) return;
+  rtdbListenersStarted = true;
+
+  rtdb.ref("scuolabus/corsa").on("value", (snap) => {
+    const val = snap.val();
+    if (!val) return;
+    const nextCorsa = typeof val === "string" ? val : (val.corsaAttiva || state.corsa);
+    const nextStato = typeof val === "object" && val !== null ? (val.statoCorsa || val.corsaStato || state.corsaStato) : state.corsaStato;
+    const nextEndedAt = typeof val === "object" && val !== null ? (val.terminataAt || null) : state.corsaTerminataAt;
+    if (nextCorsa !== state.corsa || nextStato !== state.corsaStato || nextEndedAt !== state.corsaTerminataAt) {
+      state.corsa = nextCorsa;
+      state.corsaStato = nextStato || "in_corso";
+      state.corsaTerminataAt = nextEndedAt;
+      saveLocalFallback();
+      renderCorsaBanner();
+      renderDriverViews();
+      renderParentDashboard();
+      renderComuneViews();
+    }
+  }, () => {});
+
+  rtdb.ref("scuolabus/busLive").on("value", (snap) => {
+    const d = snap.val();
+    if (!d || simIntervalId || realGpsWatchId !== null) return;
+    state.bus = {
+      lat: Number(d.lat ?? state.bus.lat ?? 41.9942),
+      lng: Number(d.lng ?? state.bus.lng ?? 13.0165),
+      mode: d.mode || state.bus.mode || "off",
+      updatedAt: d.updatedAt || null
+    };
+    saveLocalFallback();
+    renderDriverGpsStatus();
+    updateMapAndETA();
+    renderComuneViews();
+  }, () => {});
+
+  rtdb.ref("scuolabus/fermate").on("value", (snap) => {
+    const val = snap.val();
+    if (!val) return;
+    const arr = Array.isArray(val) ? val.filter(Boolean) : Object.entries(val).map(([k, v]) => ({ id: k, ...(v || {}) }));
+    if (arr.length) {
+      state.stops = arr.sort((a, b) => String(a.time || "").localeCompare(String(b.time || "")));
+      saveLocalFallback();
+      renderStopSelects();
+      renderParentDashboard();
+      renderDriverViews();
+      renderComuneViews();
+      updateMapAndETA();
+    }
+  }, () => {});
+
+  rtdb.ref("scuolabus/alunni").on("value", (snap) => {
+    const val = snap.val();
+    if (!val) return;
+    const arr = Array.isArray(val) ? val.filter(Boolean) : Object.entries(val).map(([k, v]) => ({ id: k, code: k, ...(v || {}) }));
+    if (arr.length) {
+      state.students = arr.sort((a, b) => String(a.code || "").localeCompare(String(b.code || "")));
+      ensureRandomQrCodesForAllStudents(false);
+      ensureParentPinsForAllStudents(false);
+      saveLocalFallback();
+      renderCorsaBanner();
+      renderParentDashboard();
+      renderDriverViews();
+      renderComuneViews();
+    }
+  }, () => {});
+
+  rtdb.ref("scuolabus/config/driverPin").on("value", (snap) => {
+    const pin = sanitizePin(snap.val());
+    if (pin && pin !== currentDriverPin) {
+      currentDriverPin = pin;
+      syncDriverPinUI();
+    }
+  }, () => {});
+
+  rtdb.ref("scuolabus/config/adminPin").on("value", (snap) => {
+    const pin = sanitizePin(snap.val());
+    if (pin && pin !== COMUNE_PIN) {
+      COMUNE_PIN = pin;
+      syncAdminPinUI();
+    }
+  }, () => {});
+
+  rtdb.ref("scuolabus/config/parentPins").on("value", (snap) => {
+    const pinsObj = snap.val();
+    if (!pinsObj || typeof pinsObj !== "object") return;
+    const validUpdates = {};
+    Object.entries(pinsObj).forEach(([k, v]) => {
+      const clean = sanitizePin(v);
+      if (clean) validUpdates[String(k).toUpperCase()] = clean;
+    });
+    if (Object.keys(validUpdates).length) {
+      saveParentPinsMap(validUpdates);
+      ensureParentPinsForAllStudents(false);
+      renderComuneViews();
+    }
+  }, () => {});
+}
+
+function startFirestoreListeners() {
+  if (listenersStarted || !db) return;
+  listenersStarted = true;
+
+  firestoreUnsubs.push(
+    db.collection("config").doc("corsa").onSnapshot((doc) => {
+      if (!doc.exists) return;
+      const d = doc.data() || {};
+      state.corsa = d.corsaAttiva || "andata";
+      state.corsaStato = d.statoCorsa || d.corsaStato || "in_corso";
+      state.corsaTerminataAt = d.terminataAt || null;
+      saveLocalFallback();
+      renderCorsaBanner();
+      renderDriverViews();
+      renderParentDashboard();
+      renderComuneViews();
+    }, (err) => handleFirestoreError(err, "config/corsa")),
+
+    db.collection("bus").doc("live").onSnapshot((doc) => {
+      if (!doc.exists || simIntervalId || realGpsWatchId !== null) return;
+      const d = doc.data();
+      state.bus = {
+        lat: Number(d.lat ?? 41.9942),
+        lng: Number(d.lng ?? 13.0165),
+        mode: d.mode || "off",
+        updatedAt: d.updatedAt || null
+      };
+      saveLocalFallback();
+      renderDriverGpsStatus();
+      updateMapAndETA();
+      renderComuneViews();
+    }, (err) => handleFirestoreError(err, "bus/live")),
+
+    db.collection("fermate").orderBy("time").onSnapshot((snap) => {
+      if (!snap.empty) {
+        state.stops = snap.docs.map((doc) => ({ id: doc.id, ...doc.data() }));
+      }
+      saveLocalFallback();
+      renderStopSelects();
+      renderParentDashboard();
+      renderDriverViews();
+      renderComuneViews();
+      updateMapAndETA();
+    }, (err) => handleFirestoreError(err, "fermate")),
+
+    db.collection("alunni").orderBy("code").onSnapshot((snap) => {
+      if (!snap.empty) {
+        state.students = snap.docs.map((doc) => ({ id: doc.id, ...doc.data() }));
+        ensureRandomQrCodesForAllStudents(false);
+        ensureParentPinsForAllStudents(false);
+      }
+      saveLocalFallback();
+      renderCorsaBanner();
+      renderParentDashboard();
+      renderDriverViews();
+      renderComuneViews();
+    }, (err) => handleFirestoreError(err, "alunni")),
+
+    db.collection("config").doc("autista").onSnapshot((doc) => {
+      if (!doc.exists) return;
+      const pin = sanitizePin(doc.data()?.pin);
+      if (pin && pin !== currentDriverPin) {
+        currentDriverPin = pin;
+        syncDriverPinUI();
+      }
+    }, () => {}),
+
+    db.collection("config").doc("comune").onSnapshot((doc) => {
+      if (!doc.exists) return;
+      const pin = sanitizePin(doc.data()?.pin);
+      if (pin && pin !== COMUNE_PIN) {
+        COMUNE_PIN = pin;
+        syncAdminPinUI();
+      }
+    }, () => {})
+  );
+}
+
+function initRealtimeDatabaseSync() {
+  if (!firebaseReady || typeof firebase.database !== "function") return;
+  try {
+    const dbUrl = FIREBASE_CONFIG.databaseURL || `https://${FIREBASE_CONFIG.projectId}-default-rtdb.europe-west1.firebasedatabase.app`;
+    rtdb = firebase.database(dbUrl);
+    attachRtdbConnectionWatcher();
+    startRealtimeDatabaseListeners();
+  } catch (err) {
+    console.warn("Realtime Database non inizializzato:", err);
+  }
+}
+
+function initFirebase(isReinit = false) {
+  if (typeof firebase === "undefined" || !FIREBASE_CONFIG.apiKey || !FIREBASE_CONFIG.projectId) {
+    setDbStatusUI("warn", "SDK Firebase in caricamento...");
+    firebaseReady = false;
+    return;
+  }
+  try {
+    if (!firebase.apps.length) {
+      firebase.initializeApp(FIREBASE_CONFIG);
+    } else if (isReinit) {
+      const appInstance = firebase.app();
+      appInstance.options.apiKey = FIREBASE_CONFIG.apiKey;
+      appInstance.options.projectId = FIREBASE_CONFIG.projectId;
+      appInstance.options.authDomain = FIREBASE_CONFIG.authDomain;
+      if (FIREBASE_CONFIG.appId) appInstance.options.appId = FIREBASE_CONFIG.appId;
+      if (FIREBASE_CONFIG.databaseURL) appInstance.options.databaseURL = FIREBASE_CONFIG.databaseURL;
+    }
+    db = firebase.firestore();
+    firebaseReady = true;
+    setDbStatusUI("ok", `Realtime (${FIREBASE_CONFIG.projectId})`);
+    startFirestoreListeners();
+    initRealtimeDatabaseSync();
+  } catch (err) {
+    console.warn("Firebase non disponibile, modalità locale attiva:", err);
+    firebaseReady = false;
+    db = null;
+    setDbStatusUI("warn", "Modalità Locale / Riconnessione...");
+  }
+}
+
+async function seedFirestoreIfEmpty() {
+  if (!firebaseReady || !db) return;
+  try {
+    ensureRandomQrCodesForAllStudents(false);
+    ensureParentPinsForAllStudents(false);
+
+    const corsaPayload = {
+      corsaAttiva: state.corsa,
+      statoCorsa: state.corsaStato || "in_corso",
+      terminataAt: state.corsaTerminataAt || null,
+      updatedAt: new Date().toISOString()
+    };
+    const corsaDoc = await db.collection("config").doc("corsa").get().catch(() => null);
+    if (!corsaDoc || !corsaDoc.exists) {
+      await db.collection("config").doc("corsa").set(corsaPayload, { merge: true }).catch(() => {});
+    }
+    if (rtdb) {
+      await rtdb.ref("scuolabus/corsa").update(corsaPayload).catch(() => {});
+    }
+
+    const stopsSnap = await db.collection("fermate").limit(1).get().catch(() => null);
+    if (stopsSnap && stopsSnap.empty) {
+      const batch = db.batch();
+      state.stops.forEach((stop) => {
+        batch.set(db.collection("fermate").doc(stop.id), { name: stop.name, lat: stop.lat, lng: stop.lng, time: stop.time }, { merge: true });
+      });
+      await batch.commit().catch(() => {});
+    }
+
+    const studentsSnap = await db.collection("alunni").limit(1).get().catch(() => null);
+    if (studentsSnap && studentsSnap.empty) {
+      const batch = db.batch();
+      state.students.forEach((st) => {
+        batch.set(db.collection("alunni").doc(st.code), st, { merge: true });
+      });
+      await batch.commit().catch(() => {});
+    }
+    setDbStatusUI("ok", `Realtime (${FIREBASE_CONFIG.projectId})`);
+  } catch (_) {}
+}
+
+async function ensureFirebaseAlive(forceReconnect = false) {
+  if (fbReconnectInFlight) return;
+  fbReconnectInFlight = true;
+  try {
+    if (navigator.onLine === false) {
+      setDbStatusUI("warn", "Offline · Ripristino automatico...");
+      setRtdbBadge(false, "⚡ RTDB: Offline");
+      return;
+    }
+    if (!firebaseReady || !db || (typeof firebase !== "undefined" && !firebase.apps.length)) {
+      initFirebase(true);
+    }
+    if (!rtdb && firebaseReady) {
+      initRealtimeDatabaseSync();
+    }
+    attachRtdbConnectionWatcher();
+    if (firebaseReady && db) {
+      try { await db.enableNetwork(); } catch (_) {}
+      if (!listenersStarted) startFirestoreListeners();
+      if (forceReconnect) {
+        stopAllFirebaseListeners();
+        initFirebase(true);
+      }
+      setDbStatusUI("ok", `Realtime (${FIREBASE_CONFIG.projectId})`);
+    }
+    if (rtdb) {
+      try {
+        rtdb.goOnline();
+        if (!rtdbListenersStarted) startRealtimeDatabaseListeners();
+      } catch (_) {}
+    }
+  } finally {
+    fbReconnectInFlight = false;
+  }
+}
+
+async function forceConnectRealtimeNow(sourceLabel = "auto") {
+  const now = Date.now();
+  if (now - lastConnectionAttemptAt < 1200 && sourceLabel !== "manual") return;
+  lastConnectionAttemptAt = now;
+  await ensureFirebaseAlive(sourceLabel === "manual");
+  if (rtdb) {
+    try {
+      await rtdb.ref("scuolabus/ping").set({ from: sourceLabel, at: new Date().toISOString() });
+      setRtdbBadge(true, "⚡ RTDB: Connesso");
+    } catch (_) {}
+  }
+}
+
+function injectQuickReconnectButton() {
+  const statusBox = document.getElementById("db-status");
+  if (!statusBox || document.getElementById("btn-force-reconnect")) return;
+  const btn = document.createElement("button");
+  btn.type = "button";
+  btn.id = "btn-force-reconnect";
+  btn.title = "Forza connessione Realtime ora";
+  btn.textContent = "↻ Connetti";
+  btn.className = "ml-1 text-[11px] font-bold bg-amber-400 hover:bg-amber-300 text-slate-950 px-2 py-0.5 rounded-full transition cursor-pointer";
+  btn.addEventListener("click", (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    btn.textContent = "⏳...";
+    forceConnectRealtimeNow("manual").finally(() => {
+      setTimeout(() => { btn.textContent = "↻ Connetti"; }, 600);
+    });
+  });
+  statusBox.appendChild(btn);
+}
+
+/* -------------------- PERSISTENZA CORSA / BUS / ALUNNI -------------------- */
+async function persistCorsa(corsaVal, statoVal = "in_corso", terminataAtVal = null) {
+  state.corsa = corsaVal;
+  state.corsaStato = statoVal || "in_corso";
+  state.corsaTerminataAt = terminataAtVal;
+  saveLocalFallback();
+  saveRideSessionSnapshot();
+  renderCorsaBanner();
+  renderDriverViews();
+  renderParentDashboard();
+  renderComuneViews();
+
+  const payload = {
+    corsaAttiva: corsaVal,
+    statoCorsa: state.corsaStato,
+    terminataAt: state.corsaTerminataAt,
+    updatedAt: new Date().toISOString()
+  };
+  if (firebaseReady && db) {
+    try { await db.collection("config").doc("corsa").set(payload, { merge: true }); }
+    catch (err) { handleFirestoreError(err, "persistCorsa"); }
+  }
+  if (rtdb) {
+    try { await rtdb.ref("scuolabus/corsa").set(payload); } catch (_) {}
+  }
+  logRealtimeEvent(`Corsa: ${corsaVal.toUpperCase()} (${state.corsaStato})`);
+}
+
+async function terminaCorsaFirebase() {
+  const corsaNome = state.corsa === "ritorno" ? "Ritorno – Pomeriggio" : "Andata – Mattina";
+  if (!confirm(`Vuoi davvero TERMINARE la corsa "${corsaNome}" e sincronizzare la chiusura in realtime?`)) return;
+  setGpsAlwaysOnLock(false);
+  stopRealGpsLoop();
+  stopSimLoop();
+  if (extGpsSerialReader) {
+    try { await extGpsSerialReader.cancel(); } catch (_) {}
+    extGpsSerialReader = null;
+  }
+  if (extGpsSerialPort) {
+    try { await extGpsSerialPort.close(); } catch (_) {}
+    extGpsSerialPort = null;
+  }
+  if (extGpsDevice && extGpsDevice.gatt && extGpsDevice.gatt.connected) {
+    try { extGpsDevice.gatt.disconnect(); } catch (_) {}
+  }
+  extGpsConnected = false;
+  updateExternalGpsTelemetryUI();
+  const endedAt = new Date().toISOString();
+  await persistCorsa(state.corsa, "terminata", endedAt);
+  try {
+    localStorage.removeItem(RUN_MEMORY_STORAGE_KEY);
+    localStorage.removeItem(RIDE_PERSISTENCE_KEY);
+  } catch (_) {}
+  await persistBusLocation(state.bus.lat, state.bus.lng, "off");
+  const closurePayload = {
+    corsa: state.corsa,
+    corsaLabel: corsaNome,
+    statoCorsa: "terminata",
+    terminataAt: endedAt,
+    alunniTotali: state.students.length,
+    alunniRegistrati: state.students.filter((s) => s.status === "a_bordo" || s.status === "sceso").length
+  };
+  if (firebaseReady && db) {
+    try { await db.collection("corse_chiusure").add(closurePayload); }
+    catch (err) { handleFirestoreError(err, "terminaCorsaFirebase"); }
+  }
+  if (rtdb) {
+    try { await rtdb.ref("scuolabus/ultimaCorsaTerminata").set(closurePayload); } catch (_) {}
+  }
+  alert(`Corsa "${corsaNome}" terminata e sincronizzata in realtime.`);
+}
+
+async function persistBusLocation(lat, lng, mode) {
+  state.bus = {
+    lat: Number(lat),
+    lng: Number(lng),
+    mode: mode || state.bus.mode || "off",
+    updatedAt: new Date().toISOString()
+  };
+  saveLocalFallback();
+  saveRideSessionSnapshot();
+  renderDriverGpsStatus();
+  updateMapAndETA();
+  renderComuneViews();
+
+  if (!firebaseReady || !db) initFirebase(true);
+  if (firebaseReady && db) {
+    try { await db.collection("bus").doc("live").set(state.bus, { merge: true }); }
+    catch (err) { handleFirestoreError(err, "persistBusLocation"); }
+  }
+  if (rtdb) {
+    try { await rtdb.ref("scuolabus/busLive").set(state.bus); } catch (_) {}
+  }
+}
+
+async function persistStudentUpdate(code, patch) {
+  const idx = state.students.findIndex((s) => s.code === code);
+  if (idx === -1) return;
+  state.students[idx] = { ...state.students[idx], ...patch, lastUpdate: patch.lastUpdate || nowTime() };
+  saveLocalFallback();
+  renderCorsaBanner();
+  renderParentDashboard();
+  renderDriverViews();
+  renderComuneViews();
+
+  const fullStudent = state.students[idx];
+  if (firebaseReady && db) {
+    try { await db.collection("alunni").doc(code).set({ ...patch, lastUpdate: fullStudent.lastUpdate }, { merge: true }); }
+    catch (err) { handleFirestoreError(err, "persistStudentUpdate"); }
+  }
+  if (rtdb) {
+    try { await rtdb.ref(`scuolabus/alunni/${code}`).set(fullStudent); } catch (_) {}
+  }
+}
+
+/* -------------------- NAVIGAZIONE RUOLI -------------------- */
+function switchRole(role) {
+  const validRoles = ["genitori", "autista", "comune"];
+  const targetRole = validRoles.includes(role) ? role : "genitori";
+  state.role = targetRole;
+  saveRideSessionSnapshot();
+
+  validRoles.forEach((r) => {
+    const view = document.getElementById(`view-${r}`);
+    const tab = document.getElementById(`tab-${r}`);
+    if (view) {
+      const isMatch = r === targetRole;
+      view.classList.toggle("hidden", !isMatch);
+      view.style.display = isMatch ? "" : "none";
+    }
+    if (tab) {
+      tab.className = r === targetRole
+        ? "role-tab px-4 py-2 rounded-lg text-sm font-semibold transition flex items-center gap-2 whitespace-nowrap bg-amber-400 text-slate-950"
+        : "role-tab px-4 py-2 rounded-lg text-sm font-semibold transition flex items-center gap-2 whitespace-nowrap text-slate-300 hover:bg-slate-700";
+    }
+  });
+
+  if (targetRole !== "autista" && scannerActive) stopQRScanner();
+  if (targetRole === "autista") {
+    renderDriverGpsStatus();
+    renderDriverViews();
+  } else if (targetRole === "comune") {
+    loadAdminPinLocal();
+    if (state.comuneUnlocked) {
+      document.getElementById("comune-lock")?.classList.add("hidden");
+      document.getElementById("comune-panel")?.classList.remove("hidden");
+      setTimeout(() => { ensureComuneMap(); updateComuneMapAndStats(); }, 80);
+    } else {
+      document.getElementById("comune-lock")?.classList.remove("hidden");
+      document.getElementById("comune-panel")?.classList.add("hidden");
+    }
+    renderStopSelects();
+    renderComuneViews();
+  } else if (targetRole === "genitori" && state.selectedStudentCode) {
+    setTimeout(() => { ensureParentMap(); updateMapAndETA(); }, 80);
+  }
+}
+
+function renderCorsaBanner() {
+  const iconEl = document.getElementById("corsa-icon");
+  const labelEl = document.getElementById("corsa-label");
+  const statusBadge = document.getElementById("corsa-status-badge");
+  const btnDriverEnd = document.getElementById("btn-driver-end-corsa");
+  const btnComuneEnd = document.getElementById("btn-comune-end-corsa");
+  const totEl = document.getElementById("stat-tot");
+  const regEl = document.getElementById("stat-reg");
+  const isRitorno = state.corsa === "ritorno";
+  const isTerminata = state.corsaStato === "terminata";
+
+  if (iconEl) iconEl.textContent = isRitorno ? "🌇" : "🌅";
+  if (labelEl) labelEl.textContent = isRitorno ? "Ritorno – Pomeriggio" : "Andata – Mattina";
+  if (statusBadge) {
+    statusBadge.textContent = isTerminata ? "CORSA TERMINATA" : "IN CORSO";
+    statusBadge.className = isTerminata
+      ? "text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-rose-100 text-rose-800"
+      : "text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800";
+  }
+  if (btnComuneEnd) {
+    btnComuneEnd.disabled = isTerminata;
+    btnComuneEnd.textContent = isTerminata ? "🏁 Corsa Terminata" : "🏁 Termina Corsa";
+  }
+  if (btnDriverEnd) {
+    btnDriverEnd.disabled = isTerminata;
+    btnDriverEnd.textContent = isTerminata ? "🏁 Corsa Già Terminata" : "🏁 Termina Corsa & Sincronizza Realtime";
+  }
+  const tot = state.students.length;
+  const reg = state.students.filter((s) => s.status === "a_bordo" || s.status === "sceso").length;
+  if (totEl) totEl.textContent = String(tot);
+  if (regEl) regEl.textContent = String(reg);
+}
+
+/* -------------------- AREA GENITORI -------------------- */
+function showParentLoginError(msg) {
+  const errEl = document.getElementById("parent-login-error");
+  if (!errEl) return;
+  errEl.textContent = msg;
+  errEl.classList.remove("hidden");
+}
+
+function clearParentLoginError() {
+  const errEl = document.getElementById("parent-login-error");
+  if (!errEl) return;
+  errEl.textContent = "";
+  errEl.classList.add("hidden");
+}
+
+function loginParent(forcedCode) {
+  const inputVal = document.getElementById("parent-code-input")?.value || "";
+  const pinVal = (document.getElementById("parent-pin-input")?.value || "").trim();
+  const code = (forcedCode || inputVal).trim().toUpperCase();
+  if (!code) {
+    state.selectedStudentCode = null;
+    renderParentDashboard();
+    showParentLoginError("Inserisci il codice tessera personale del tuo figlio.");
+    return;
+  }
+  const student = getStudentByCode(code);
+  if (!student) {
+    state.selectedStudentCode = null;
+    renderParentDashboard();
+    showParentLoginError("Codice tessera non trovato. Verifica il codice riportato sulla tessera del tuo figlio.");
+    return;
+  }
+  const expectedPin = getStudentParentPin(student);
+  if (!pinVal) {
+    state.selectedStudentCode = null;
+    renderParentDashboard();
+    showParentLoginError("Inserisci il PIN genitore assegnato dall'amministratore.");
+    return;
+  }
+  if (pinVal !== expectedPin) {
+    state.selectedStudentCode = null;
+    renderParentDashboard();
+    showParentLoginError("PIN genitore non valido. Verifica il PIN fornito dall'amministratore.");
+    return;
+  }
+  clearParentLoginError();
+  state.selectedStudentCode = student.code;
+  saveRideSessionSnapshot();
+  renderParentDashboard();
+  setTimeout(() => { ensureParentMap(); updateMapAndETA(); }, 80);
+}
+
+function renderStopSelects() {
+  const altSelect = document.getElementById("p-alt-stop-select");
+  const newStStopSelect = document.getElementById("new-st-stop");
+  [altSelect, newStStopSelect].forEach((sel, i) => {
+    if (!sel) return;
+    const prev = sel.value;
+    sel.innerHTML = i === 0
+      ? `<option value="">-- Seleziona fermata ufficiale --</option>`
+      : `<option value="">-- Fermata abituale --</option>`;
+    state.stops.forEach((stop) => {
+      const opt = document.createElement("option");
+      opt.value = stop.id;
+      opt.textContent = `${stop.name} (${stop.time})`;
+      sel.appendChild(opt);
+    });
+    if (prev) sel.value = prev;
+  });
+}
+
+function renderParentQRCode(qrValue) {
+  const container = document.getElementById("p-qrcode");
+  if (!container || typeof QRCode === "undefined") return;
+  container.innerHTML = "";
+  new QRCode(container, { text: String(qrValue || ""), width: 110, height: 110, correctLevel: QRCode.CorrectLevel.M });
+}
+
+function renderParentDashboard() {
+  const dash = document.getElementById("parent-dashboard");
+  if (!dash) return;
+  const student = getStudentByCode(state.selectedStudentCode);
+  if (!student) {
+    dash.classList.add("hidden");
+    dash.classList.remove("grid");
+    return;
+  }
+  dash.classList.remove("hidden");
+  dash.classList.add("grid");
+  const defaultStop = getStopById(student.defaultStopId);
+  const altStop = student.altStopId ? getStopById(student.altStopId) : null;
+  document.getElementById("p-badge-code").textContent = student.code;
+  document.getElementById("p-name").textContent = student.name;
+  document.getElementById("p-school").textContent = student.school || "Istituto Comprensivo";
+  document.getElementById("p-stop").textContent = defaultStop ? `${defaultStop.name} (${defaultStop.time})` : "Non assegnata";
+
+  const altRow = document.getElementById("p-alt-stop-row");
+  const altVal = document.getElementById("p-alt-stop-val");
+  const btnCancelAlt = document.getElementById("btn-cancel-alt-stop");
+  if (altStop) {
+    altRow.classList.remove("hidden");
+    altRow.classList.add("flex");
+    altVal.textContent = `${altStop.name} (${altStop.time})${student.altNote ? " – " + student.altNote : ""}`;
+    btnCancelAlt?.classList.remove("hidden");
+  } else {
+    altRow.classList.add("hidden");
+    altRow.classList.remove("flex");
+    if (altVal) altVal.textContent = "";
+    btnCancelAlt?.classList.add("hidden");
+  }
+
+  const statusEl = document.getElementById("p-status");
+  if (statusEl) {
+    if (student.status === "a_bordo") {
+      statusEl.textContent = "A bordo";
+      statusEl.className = "font-bold text-emerald-600";
+    } else if (student.status === "sceso") {
+      statusEl.textContent = "Sceso alla fermata";
+      statusEl.className = "font-bold text-blue-600";
+    } else {
+      statusEl.textContent = "In attesa";
+      statusEl.className = "font-bold text-amber-600";
+    }
+  }
+  const timeEl = document.getElementById("p-time");
+  if (timeEl) timeEl.textContent = student.lastUpdate || "-";
+  renderParentQRCode(getStudentQrPayload(student));
+  updateMapAndETA();
+}
+
+async function sendExceptionalStop() {
+  const code = state.selectedStudentCode;
+  const altStopId = document.getElementById("p-alt-stop-select")?.value || "";
+  const altNote = document.getElementById("p-alt-note")?.value.trim() || "";
+  const feedback = document.getElementById("p-alt-feedback");
+  if (!code) { alert("Seleziona prima un alunno."); return; }
+  if (!altStopId) { alert("Seleziona una fermata ufficiale del percorso."); return; }
+  await persistStudentUpdate(code, { altStopId, altNote, lastUpdate: nowTime() });
+  if (feedback) {
+    feedback.textContent = "Variazione inviata all'autista in realtime per la corsa di oggi.";
+    feedback.classList.remove("hidden");
+    setTimeout(() => feedback.classList.add("hidden"), 3500);
+  }
+}
+
+async function cancelExceptionalStop() {
+  const code = state.selectedStudentCode;
+  if (!code) return;
+  const altSelect = document.getElementById("p-alt-stop-select");
+  const altNote = document.getElementById("p-alt-note");
+  if (altSelect) altSelect.value = "";
+  if (altNote) altNote.value = "";
+  await persistStudentUpdate(code, { altStopId: null, altNote: "", lastUpdate: nowTime() });
+}
+
+/* -------------------- MAPPE & STRADE & AVVISO 500M -------------------- */
+function updateMapTileStatus(msg) {
+  const el = document.getElementById("map-tile-status");
+  if (el && msg) el.textContent = msg;
+}
+
+function createMapTileLayer(mode = "voyager") {
+  if (mode === "osm") {
+    return L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
+      subdomains: "abc",
+      maxZoom: 19,
+      crossOrigin: true,
+      attribution: "&copy; OpenStreetMap"
+    });
+  }
+  return L.tileLayer("https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png", {
+    subdomains: "abcd",
+    maxZoom: 20,
+    crossOrigin: true,
+    attribution: "&copy; OpenStreetMap &copy; CARTO"
+  });
+}
+
+function attachTileLayerDiagnostics(layer, modeLabel) {
+  let loadedTiles = 0;
+  let errorTiles = 0;
+  layer.on("tileload", () => {
+    loadedTiles += 1;
+    updateMapTileStatus(`Strade ${modeLabel}: ${loadedTiles} riquadri`);
+  });
+  layer.on("tileerror", () => {
+    errorTiles += 1;
+    if (loadedTiles === 0 && errorTiles >= 2) {
+      updateMapTileStatus(`Fallback tasselli ${modeLabel}`);
+      if (!fallbackTileLayer && parentMap) {
+        const altMode = modeLabel === "OSM" ? "voyager" : "osm";
+        fallbackTileLayer = createMapTileLayer(altMode);
+        fallbackTileLayer.addTo(parentMap);
+        fallbackTileLayer.bringToBack();
+      }
+    }
+  });
+}
+
+function switchMapTileLayer(mode) {
+  currentTileMode = mode || "voyager";
+  if (!parentMap || typeof L === "undefined") return;
+  if (currentTileLayer) parentMap.removeLayer(currentTileLayer);
+  if (fallbackTileLayer) { parentMap.removeLayer(fallbackTileLayer); fallbackTileLayer = null; }
+  currentTileLayer = createMapTileLayer(currentTileMode);
+  attachTileLayerDiagnostics(currentTileLayer, currentTileMode.toUpperCase());
+  currentTileLayer.addTo(parentMap);
+  currentTileLayer.bringToBack();
+  parentMap.invalidateSize(true);
+}
+
+function centerMapOnBus() {
+  if (!parentMap) return;
+  parentMap.setView([Number(state.bus.lat || 41.9942), Number(state.bus.lng || 13.0165)], 16);
+  parentMap.invalidateSize(true);
+}
+
+function ensureParentMap() {
+  const mapEl = document.getElementById("parent-map");
+  if (!mapEl || typeof L === "undefined") return;
+  if (!parentMap) {
+    const startLat = Number(state.bus.lat || 41.9942);
+    const startLng = Number(state.bus.lng || 13.0165);
+    parentMap = L.map("parent-map", { preferCanvas: false }).setView([startLat, startLng], 15);
+    currentTileLayer = createMapTileLayer(currentTileMode);
+    attachTileLayerDiagnostics(currentTileLayer, currentTileMode.toUpperCase());
+    currentTileLayer.addTo(parentMap);
+    currentTileLayer.bringToBack();
+    stopsLayerGroup = L.layerGroup().addTo(parentMap);
+    routePolyline = L.polyline([], { color: "#f59e0b", weight: 4, dashArray: "6, 6" }).addTo(parentMap);
+    const busIcon = L.divIcon({
+      html: `<div style="background:#0f172a;color:#fbbf24;border:2px solid #fff;border-radius:9999px;width:36px;height:36px;display:flex;align-items:center;justify-content:center;font-size:18px;box-shadow:0 4px 10px rgba(0,0,0,.35);">🚌</div>`,
+      className: "",
+      iconSize: [36, 36],
+      iconAnchor: [18, 18]
+    });
+    busMarker = L.marker([startLat, startLng], { icon: busIcon }).addTo(parentMap).bindPopup("Scuolabus Marano Equo");
+  }
+  setTimeout(() => { if (parentMap) parentMap.invalidateSize(true); }, 150);
+}
+
+function ensureComuneMap() {
+  const mapEl = document.getElementById("comune-map");
+  if (!mapEl || typeof L === "undefined") return;
+  if (!comuneMap) {
+    const startLat = Number(state.bus.lat || 41.9942);
+    const startLng = Number(state.bus.lng || 13.0165);
+    comuneMap = L.map("comune-map", { preferCanvas: false }).setView([startLat, startLng], 15);
+    createMapTileLayer("voyager").addTo(comuneMap);
+    comuneStopsLayer = L.layerGroup().addTo(comuneMap);
+    comuneRoutePolyline = L.polyline([], { color: "#0f172a", weight: 3.5, dashArray: "6, 6" }).addTo(comuneMap);
+    const busIcon = L.divIcon({
+      html: `<div style="background:#0f172a;color:#34d399;border:2px solid #fff;border-radius:9999px;width:36px;height:36px;display:flex;align-items:center;justify-content:center;font-size:18px;box-shadow:0 4px 10px rgba(0,0,0,.35);">🚌</div>`,
+      className: "",
+      iconSize: [36, 36],
+      iconAnchor: [18, 18]
+    });
+    comuneBusMarker = L.marker([startLat, startLng], { icon: busIcon }).addTo(comuneMap).bindPopup("Scuolabus Live – Comune di Marano Equo");
+  }
+  setTimeout(() => { if (comuneMap) comuneMap.invalidateSize(true); }, 150);
+}
+
+function focusComuneMapOnBus() {
+  if (!comuneMap) ensureComuneMap();
+  if (comuneMap) {
+    comuneMap.setView([Number(state.bus.lat || 41.9942), Number(state.bus.lng || 13.0165)], 16);
+    comuneMap.invalidateSize(true);
+  }
+}
+
+function formatGpsFixTimeLabel(updatedAtIso, mode) {
+  if (!updatedAtIso && (!mode || mode === "off")) return "In attesa di segnale";
+  const parsedDate = updatedAtIso ? new Date(updatedAtIso) : new Date();
+  const safeDate = Number.isNaN(parsedDate.getTime()) ? new Date() : parsedDate;
+  return safeDate.toLocaleTimeString("it-IT", { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+}
+
+function updateComuneMapAndStats() {
+  if (!state.comuneUnlocked) return;
+  ensureComuneMap();
+  const lat = Number(state.bus.lat || 41.9942);
+  const lng = Number(state.bus.lng || 13.0165);
+  if (comuneMap && comuneBusMarker) {
+    comuneBusMarker.setLatLng([lat, lng]);
+    comuneMap.invalidateSize();
+  }
+  if (comuneStopsLayer && comuneRoutePolyline) {
+    comuneStopsLayer.clearLayers();
+    const coords = [];
+    state.stops.forEach((stop, idx) => {
+      coords.push([stop.lat, stop.lng]);
+      comuneStopsLayer.addLayer(
+        L.circleMarker([stop.lat, stop.lng], {
+          radius: 6, color: "#0f172a", weight: 2, fillColor: "#34d399", fillOpacity: 0.9
+        }).bindPopup(`<strong>${idx + 1}. ${stop.name}</strong><br/>Orario: ${stop.time}`)
+      );
+    });
+    comuneRoutePolyline.setLatLngs(coords);
+  }
+  const modeBadge = document.getElementById("comune-live-bus-mode");
+  if (modeBadge) {
+    if (state.bus.mode === "gps") {
+      modeBadge.textContent = "GPS REALE LIVE";
+      modeBadge.className = "text-xs font-bold px-3 py-1 rounded-full bg-emerald-100 text-emerald-800";
+    } else if (state.bus.mode === "sim") {
+      modeBadge.textContent = "SIMULAZIONE LIVE";
+      modeBadge.className = "text-xs font-bold px-3 py-1 rounded-full bg-amber-100 text-amber-900";
+    } else {
+      modeBadge.textContent = "GPS: SPENTO";
+      modeBadge.className = "text-xs font-bold px-3 py-1 rounded-full bg-slate-100 text-slate-700";
+    }
+  }
+  const coordsEl = document.getElementById("comune-bus-coords");
+  if (coordsEl) coordsEl.textContent = `${lat.toFixed(6)}, ${lng.toFixed(6)}`;
+  const streetEl = document.getElementById("comune-bus-street");
+  if (streetEl) streetEl.textContent = currentBusStreetLabel || "Marano Equo (RM)";
+  const fixEl = document.getElementById("comune-bus-fix");
+  if (fixEl) fixEl.textContent = formatGpsFixTimeLabel(state.bus.updatedAt, state.bus.mode);
+  const obEl = document.getElementById("comune-stat-onboard");
+  const alEl = document.getElementById("comune-stat-alighted");
+  const waEl = document.getElementById("comune-stat-waiting");
+  if (obEl) obEl.textContent = String(state.students.filter((s) => s.status === "a_bordo").length);
+  if (alEl) alEl.textContent = String(state.students.filter((s) => s.status === "sceso").length);
+  if (waEl) waEl.textContent = String(state.students.filter((s) => !s.status || s.status === "in_attesa").length);
+}
+
+function playProximityBeep() {
+  try {
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    if (!AudioCtx) return;
+    const ctx = new AudioCtx();
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = "sine";
+    osc.frequency.setValueAtTime(880, ctx.currentTime);
+    gain.gain.setValueAtTime(0.08, ctx.currentTime);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start();
+    osc.stop(ctx.currentTime + 0.25);
+  } catch (_) {}
+}
+
+async function requestParentProximityNotificationPermission() {
+  const statusEl = document.getElementById("p-prox-status");
+  if (!("Notification" in window)) {
+    if (statusEl) statusEl.textContent = "Solo in-app";
+    return;
+  }
+  try {
+    const perm = await Notification.requestPermission();
+    if (statusEl) statusEl.textContent = perm === "granted" ? "Notifiche OK" : "Solo in-app";
+  } catch (_) {
+    if (statusEl) statusEl.textContent = "Solo in-app";
+  }
+}
+
+function resetProximityAlertTrigger() {
+  proximityAlertTriggeredKey = null;
+  const box = document.getElementById("p-prox-alert-box");
+  const msgEl = document.getElementById("p-prox-message");
+  const statusEl = document.getElementById("p-prox-status");
+  if (box) box.className = "bg-emerald-50 border border-emerald-200 rounded-xl p-3.5 space-y-2 transition";
+  if (statusEl) {
+    statusEl.textContent = "In attesa (<500m)";
+    statusEl.className = "text-[11px] font-bold px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800";
+  }
+  if (msgEl) msgEl.textContent = "Avviso ripristinato: scatterà appena il bus sarà a 500 m o meno dalla fermata.";
+}
+
+function evaluateProximity500mAlert(student, targetStop, distMeters) {
+  const box = document.getElementById("p-prox-alert-box");
+  const msgEl = document.getElementById("p-prox-message");
+  const statusEl = document.getElementById("p-prox-status");
+  if (!box || !msgEl || !statusEl || !targetStop) return;
+  const hasLiveSource = state.bus && (state.bus.mode === "gps" || state.bus.mode === "sim" || Boolean(state.bus.updatedAt));
+  if (!hasLiveSource) {
+    box.className = "bg-slate-50 border border-slate-200 rounded-xl p-3.5 space-y-2 transition";
+    statusEl.textContent = "In attesa GPS";
+    statusEl.className = "text-[11px] font-bold px-2 py-0.5 rounded-full bg-slate-200 text-slate-700";
+    msgEl.textContent = `Fermata monitorata: ${targetStop.name} (soglia avviso: 500 m).`;
+    return;
+  }
+  if (distMeters <= 500) {
+    box.className = "bg-amber-100 border-2 border-amber-500 rounded-xl p-3.5 space-y-2 transition shadow-sm";
+    statusEl.textContent = `ENTRO 500m (${distMeters}m)`;
+    statusEl.className = "text-[11px] font-extrabold px-2 py-0.5 rounded-full bg-amber-500 text-slate-950";
+    msgEl.textContent = `🚨 ${student ? student.name + " – " : ""}Lo scuolabus è a ${distMeters} metri dalla fermata "${targetStop.name}"!`;
+    const alertKey = `${student ? student.code : "all"}:${targetStop.id}:${state.corsa}`;
+    if (proximityAlertTriggeredKey !== alertKey) {
+      proximityAlertTriggeredKey = alertKey;
+      playProximityBeep();
+    }
+  } else {
+    box.className = "bg-emerald-50 border border-emerald-200 rounded-xl p-3.5 space-y-2 transition";
+    statusEl.textContent = `${distMeters}m (soglia 500m)`;
+    statusEl.className = "text-[11px] font-bold px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800";
+    msgEl.textContent = `Fermata "${targetStop.name}" a ${distMeters} m: l'avviso scatterà entro 500 m.`;
+  }
+}
+
+function formatStreetLabel(rawLabel) {
+  if (!rawLabel) return "Marano Equo (RM)";
+  const parts = String(rawLabel).split(",").map((p) => p.trim()).filter(Boolean);
+  const filtered = parts.filter((p) => !/^\d{5}$/.test(p) && !["italia", "lazio", "città metropolitana di roma capitale"].includes(p.toLowerCase()));
+  return filtered.slice(0, 2).join(", ") || parts[0] || "Marano Equo (RM)";
+}
+
+function applyBusStreetUI(streetText) {
+  currentBusStreetLabel = streetText || "Marano Equo (RM)";
+  const pEl = document.getElementById("p-bus-street");
+  const dEl = document.getElementById("driver-bus-street");
+  const cEl = document.getElementById("comune-bus-street");
+  if (pEl) pEl.textContent = currentBusStreetLabel;
+  if (dEl) dEl.textContent = `🛣️ Strada attuale: ${currentBusStreetLabel}`;
+  if (cEl) cEl.textContent = currentBusStreetLabel;
+}
+
+/* -------------------- AGGANCIO STRADALE AD ALTA PRECISIONE (OSRM + FILTRO KALMAN GPS) -------------------- */
+const gpsFixBuffer = [];
+const roadSnapCache = new Map();
+const roadRouteGeometryCache = new Map();
+let lastStableGpsPoint = null;
+
+function computeBearingDegrees(lat1, lng1, lat2, lng2) {
+  const toRad = (d) => (d * Math.PI) / 180;
+  const toDeg = (r) => (r * 180) / Math.PI;
+  const p1 = toRad(lat1);
+  const p2 = toRad(lat2);
+  const dL = toRad(lng2 - lng1);
+  const y = Math.sin(dL) * Math.cos(p2);
+  const x = Math.cos(p1) * Math.sin(p2) - Math.sin(p1) * Math.cos(p2) * Math.cos(dL);
+  return (toDeg(Math.atan2(y, x)) + 360) % 360;
+}
+
+function pushFilteredGpsSample(rawLat, rawLng, accuracyM, speedMs, headingDeg) {
+  const nowMs = Date.now();
+  const acc = (typeof accuracyM === "number" && !Number.isNaN(accuracyM) && accuracyM > 0) ? accuracyM : 20;
+
+  // Scarta fix molto imprecisi (> 60m) se abbiamo già fix recenti di buona qualità
+  const hasHighPrecisionRecent = gpsFixBuffer.some((s) => (nowMs - s.ts) < 10000 && s.acc <= 30);
+  if (hasHighPrecisionRecent && acc > 60) {
+    return {
+      lat: lastStableGpsPoint ? lastStableGpsPoint.lat : Number(rawLat.toFixed(6)),
+      lng: lastStableGpsPoint ? lastStableGpsPoint.lng : Number(rawLng.toFixed(6)),
+      acc,
+      bearing: lastStableGpsPoint?.bearing ?? null,
+      discardedOutlier: true
+    };
+  }
+
+  gpsFixBuffer.push({ lat: rawLat, lng: rawLng, acc, speedMs: speedMs ?? null, ts: nowMs });
+  while (gpsFixBuffer.length > 4 || (gpsFixBuffer.length > 1 && nowMs - gpsFixBuffer[0].ts > 8000)) {
+    gpsFixBuffer.shift();
+  }
+
+  // Se il fix attuale è ad altissima precisione (<= 12m), privilegiamo quasi totalmente la coordinata istantanea reale
+  const highAccSamples = gpsFixBuffer.filter((s) => s.acc <= 35);
+  const pool = highAccSamples.length ? highAccSamples : gpsFixBuffer;
+
+  let sumW = 0;
+  let sumLat = 0;
+  let sumLng = 0;
+  pool.forEach((s, i) => {
+    const isLatest = i === pool.length - 1;
+    const recencyBoost = isLatest && s.acc <= 15 ? 4.5 : (1 + i * 0.45);
+    const w = recencyBoost / Math.max(4, s.acc * s.acc);
+    sumW += w;
+    sumLat += s.lat * w;
+    sumLng += s.lng * w;
+  });
+
+  let filteredLat = Number((sumLat / sumW).toFixed(6));
+  let filteredLng = Number((sumLng / sumW).toFixed(6));
+
+  // Anti-drift quando il mezzo è fermo (< 3.5 metri di spostamento e velocità < 1.5 km/h)
+  let computedBearing = (typeof headingDeg === "number" && !Number.isNaN(headingDeg) && headingDeg >= 0) ? headingDeg : null;
+  if (lastStableGpsPoint) {
+    const movedMeters = haversineKm(lastStableGpsPoint.lat, lastStableGpsPoint.lng, filteredLat, filteredLng) * 1000;
+    const isStationary = (typeof speedMs === "number" && !Number.isNaN(speedMs) && speedMs < 0.45) && movedMeters < 3.5;
+    if (isStationary && acc >= lastStableGpsPoint.acc * 0.9) {
+      filteredLat = lastStableGpsPoint.lat;
+      filteredLng = lastStableGpsPoint.lng;
+      computedBearing = lastStableGpsPoint.bearing;
+    } else if (movedMeters >= 3.0) {
+      computedBearing = computeBearingDegrees(lastStableGpsPoint.lat, lastStableGpsPoint.lng, filteredLat, filteredLng);
+    } else if (computedBearing === null) {
+      computedBearing = lastStableGpsPoint.bearing;
+    }
+  }
+
+  lastStableGpsPoint = { lat: filteredLat, lng: filteredLng, acc, bearing: computedBearing };
+  return { lat: filteredLat, lng: filteredLng, acc, bearing: computedBearing, discardedOutlier: false };
+}
+
+async function snapPointToNearestRoad(lat, lng, bearingDeg = null) {
+  const bearingBucket = (typeof bearingDeg === "number" && !Number.isNaN(bearingDeg))
+    ? Math.round(((bearingDeg + 360) % 360) / 15) * 15
+    : "none";
+  const key = `${Number(lat).toFixed(6)},${Number(lng).toFixed(6)}:${bearingBucket}`;
+  if (roadSnapCache.has(key)) {
+    return roadSnapCache.get(key);
+  }
+  try {
+    const bearingParam = (typeof bearingDeg === "number" && !Number.isNaN(bearingDeg))
+      ? `&bearings=${Math.round((bearingDeg + 360) % 360)},35`
+      : "";
+    const url = `https://router.project-osrm.org/nearest/v1/driving/${encodeURIComponent(lng)},${encodeURIComponent(lat)}?number=3${bearingParam}`;
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 2000);
+    const resp = await fetch(url, { signal: controller.signal, headers: { Accept: "application/json" } });
+    clearTimeout(timer);
+    if (resp.ok) {
+      const data = await resp.json();
+      const waypoints = Array.isArray(data?.waypoints) ? data.waypoints : [];
+      const bestWp = waypoints
+        .filter((w) => Array.isArray(w.location) && w.location.length >= 2 && Number(w.distance ?? 999) <= 45)
+        .sort((a, b) => Number(a.distance ?? 999) - Number(b.distance ?? 999))[0];
+      if (bestWp) {
+        const snappedLng = Number(bestWp.location[0]);
+        const snappedLat = Number(bestWp.location[1]);
+        const distFromRoadM = Number(bestWp.distance ?? 0);
+        if (!Number.isNaN(snappedLat) && !Number.isNaN(snappedLng)) {
+          const result = {
+            lat: Number(snappedLat.toFixed(6)),
+            lng: Number(snappedLng.toFixed(6)),
+            roadName: (bestWp.name || "").trim(),
+            snapDistanceM: Math.round(distFromRoadM),
+            snapped: true
+          };
+          roadSnapCache.set(key, result);
+          if (roadSnapCache.size > 250) {
+            const firstKey = roadSnapCache.keys().next().value;
+            roadSnapCache.delete(firstKey);
+          }
+          return result;
+        }
+      }
+    }
+  } catch (_) {}
+  return { lat: Number(Number(lat).toFixed(6)), lng: Number(Number(lng).toFixed(6)), roadName: "", snapDistanceM: null, snapped: false };
+}
+
+async function fetchRoadRouteCoordinates(stopsList) {
+  if (!Array.isArray(stopsList) || stopsList.length < 2) return null;
+  const sig = stopsList.map((s) => `${Number(s.lat).toFixed(5)},${Number(s.lng).toFixed(5)}`).join(";");
+  if (roadRouteGeometryCache.has(sig)) return roadRouteGeometryCache.get(sig);
+  try {
+    const coordStr = stopsList.map((s) => `${Number(s.lng).toFixed(6)},${Number(s.lat).toFixed(6)}`).join(";");
+    const url = `https://router.project-osrm.org/route/v1/driving/${coordStr}?overview=full&geometries=geojson&steps=false`;
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 3000);
+    const resp = await fetch(url, { signal: controller.signal, headers: { Accept: "application/json" } });
+    clearTimeout(timer);
+    if (resp.ok) {
+      const data = await resp.json();
+      const coords = data?.routes?.[0]?.geometry?.coordinates;
+      if (Array.isArray(coords) && coords.length >= 2) {
+        const latLngs = coords.map(([lo, la]) => [Number(la.toFixed(6)), Number(lo.toFixed(6))]);
+        roadRouteGeometryCache.set(sig, latLngs);
+        return latLngs;
+      }
+    }
+  } catch (_) {}
+  return null;
+}
+
+async function resolveBusStreetName(lat, lng, hintedRoadName = "") {
+  const numLat = Number(lat);
+  const numLng = Number(lng);
+  if (Number.isNaN(numLat) || Number.isNaN(numLng)) return;
+
+  if (hintedRoadName && hintedRoadName.length > 1) {
+    applyBusStreetUI(`${hintedRoadName}, Marano Equo`);
+  } else {
+    let nearestKnown = null;
+    let bestMeters = Infinity;
+    MARANO_KNOWN_STREETS.forEach((st) => {
+      const m = Math.round(haversineKm(numLat, numLng, st.lat, st.lng) * 1000);
+      if (m < bestMeters) { bestMeters = m; nearestKnown = st; }
+    });
+    if (nearestKnown && bestMeters <= 350) {
+      applyBusStreetUI(nearestKnown.label);
+    }
+  }
+
+  const coordKey = `${numLat.toFixed(5)},${numLng.toFixed(5)}`;
+  if (coordKey === lastGeocodedCoordKey) return;
+  lastGeocodedCoordKey = coordKey;
+  if (reverseGeocodeTimer) clearTimeout(reverseGeocodeTimer);
+  reverseGeocodeTimer = setTimeout(async () => {
+    try {
+      const url = `https://nominatim.openstreetmap.org/reverse?format=jsonv2&zoom=18&addressdetails=1&lat=${encodeURIComponent(numLat)}&lon=${encodeURIComponent(numLng)}`;
+      const resp = await fetch(url, { headers: { Accept: "application/json" } });
+      if (!resp.ok) return;
+      const data = await resp.json();
+      const addr = data?.address || {};
+      const road = addr.road || addr.pedestrian || addr.footway || addr.residential || addr.neighbourhood || addr.village;
+      const house = addr.house_number ? ` ${addr.house_number}` : "";
+      const town = addr.town || addr.city || addr.municipality || "Marano Equo";
+      if (road) applyBusStreetUI(`${road}${house}, ${town}`);
+      else if (data?.display_name) applyBusStreetUI(formatStreetLabel(data.display_name));
+    } catch (_) {}
+  }, 200);
+}
+
+async function refreshRoadPolylinesOnMaps() {
+  const fallbackCoords = state.stops.map((s) => [Number(s.lat), Number(s.lng)]);
+  const roadCoords = await fetchRoadRouteCoordinates(state.stops);
+  const finalCoords = (roadCoords && roadCoords.length >= 2) ? roadCoords : fallbackCoords;
+
+  if (routePolyline) {
+    routePolyline.setLatLngs(finalCoords);
+    routePolyline.setStyle({ dashArray: roadCoords ? null : "6, 6", color: roadCoords ? "#d97706" : "#f59e0b", weight: roadCoords ? 5 : 4 });
+  }
+  if (comuneRoutePolyline) {
+    comuneRoutePolyline.setLatLngs(finalCoords);
+    comuneRoutePolyline.setStyle({ dashArray: roadCoords ? null : "6, 6", color: roadCoords ? "#0f172a" : "#334155", weight: roadCoords ? 4.5 : 3.5 });
+  }
+  return finalCoords;
+}
+
+function updateMapAndETA() {
+  resolveBusStreetName(state.bus.lat, state.bus.lng, state.bus.roadName || "");
+  const badge = document.getElementById("bus-live-badge");
+  const etaEl = document.getElementById("p-eta");
+  const distEl = document.getElementById("p-dist");
+  if (badge) {
+    if (state.bus.mode === "gps") {
+      badge.textContent = state.bus.snapped ? "GPS Stradale Live" : "GPS Reale Attivo";
+      badge.className = "text-xs font-semibold bg-emerald-100 text-emerald-800 px-3 py-1 rounded-full";
+    } else if (state.bus.mode === "sim") {
+      badge.textContent = "Simulazione su Strada";
+      badge.className = "text-xs font-semibold bg-amber-100 text-amber-900 px-3 py-1 rounded-full";
+    } else {
+      badge.textContent = "GPS in attesa";
+      badge.className = "text-xs font-semibold bg-slate-100 text-slate-600 px-3 py-1 rounded-full";
+    }
+  }
+  if (parentMap && busMarker) {
+    busMarker.setLatLng([state.bus.lat, state.bus.lng]);
+    parentMap.invalidateSize();
+  }
+  if (stopsLayerGroup && routePolyline) {
+    stopsLayerGroup.clearLayers();
+    state.stops.forEach((stop, idx) => {
+      stopsLayerGroup.addLayer(
+        L.circleMarker([stop.lat, stop.lng], {
+          radius: 7, color: "#0f172a", weight: 2, fillColor: "#fbbf24", fillOpacity: 0.95
+        }).bindPopup(`<strong>${idx + 1}. ${stop.name}</strong><br/>Orario: ${stop.time}`)
+      );
+    });
+    refreshRoadPolylinesOnMaps();
+  }
+  const student = getStudentByCode(state.selectedStudentCode);
+  const targetStop = student ? getStopById(student.altStopId || student.defaultStopId) : state.stops[0] || null;
+  if (parentMap && targetStop) {
+    if (!studentStopMarker) {
+      studentStopMarker = L.circleMarker([targetStop.lat, targetStop.lng], {
+        radius: 11, color: "#1d4ed8", weight: 3, fillColor: "#60a5fa", fillOpacity: 0.45
+      }).addTo(parentMap);
+    } else {
+      studentStopMarker.setLatLng([targetStop.lat, targetStop.lng]);
+    }
+    studentStopMarker.bindPopup(`Fermata alunno: <strong>${targetStop.name}</strong>`);
+  }
+  if (!targetStop || !etaEl || !distEl) return;
+  const airKm = haversineKm(state.bus.lat, state.bus.lng, targetStop.lat, targetStop.lng);
+  const roadKm = airKm * 1.25;
+  const distMeters = Math.round(roadKm * 1000);
+  const etaMin = Math.max(1, Math.round((roadKm / 24) * 60));
+  const pFixEl = document.getElementById("p-gps-last-fix");
+  if (pFixEl) pFixEl.textContent = `🕒 Ultimo fix GPS: ${formatGpsFixTimeLabel(state.bus.updatedAt, state.bus.mode)}`;
+  if (roadKm < 0.06) {
+    etaEl.textContent = "In arrivo / Alla fermata";
+    distEl.textContent = `Fermata: ${targetStop.name} (${distMeters} m)`;
+  } else {
+    etaEl.textContent = `Circa ${etaMin} min`;
+    distEl.textContent = `Fermata: ${targetStop.name} · Percorso stradale: ~${roadKm.toFixed(2)} km (${distMeters} m)`;
+  }
+  evaluateProximity500mAlert(student, targetStop, distMeters);
+}
+
+/* -------------------- AREA AUTISTA -------------------- */
+function setRealGpsDetailUI(msg) {
+  realGpsStatusText = msg;
+  const el = document.getElementById("driver-gps-detail");
+  if (!el) return;
+  const accPart = typeof lastRealGpsAccuracyM === "number" && !Number.isNaN(lastRealGpsAccuracyM) ? ` · Precisione GPS: ±${Math.round(lastRealGpsAccuracyM)} m` : "";
+  const snapPart = state.bus?.snapped ? " · Agganciato a carreggiata" : "";
+  const spdPart = typeof lastRealGpsSpeedKmh === "number" && !Number.isNaN(lastRealGpsSpeedKmh) && lastRealGpsSpeedKmh > 0.5 ? ` · Velocità: ${lastRealGpsSpeedKmh.toFixed(1)} km/h` : "";
+  el.textContent = `📡 ${realGpsStatusText}${accPart}${snapPart}${spdPart}`;
+}
+
+function renderDriverGpsStatus() {
+  const stateBadge = document.getElementById("driver-gps-state");
+  const coordsBox = document.getElementById("driver-coords");
+  const fixBox = document.getElementById("driver-gps-last-fix");
+  if (stateBadge) {
+    if (state.bus.mode === "gps") {
+      stateBadge.textContent = state.bus.snapped ? "GPS STRADALE" : "GPS REALE";
+      stateBadge.className = "text-xs font-bold px-2.5 py-1 rounded-full bg-emerald-100 text-emerald-800";
+    } else if (state.bus.mode === "sim") {
+      stateBadge.textContent = "SIMULAZIONE STRADA";
+      stateBadge.className = "text-xs font-bold px-2.5 py-1 rounded-full bg-amber-100 text-amber-900";
+    } else {
+      stateBadge.textContent = "SPENTO";
+      stateBadge.className = "text-xs font-bold px-2.5 py-1 rounded-full bg-slate-100 text-slate-600";
+    }
+  }
+  if (coordsBox) coordsBox.textContent = `Lat: ${Number(state.bus.lat).toFixed(6)} · Lng: ${Number(state.bus.lng).toFixed(6)} (Marano Equo)`;
+  if (fixBox) fixBox.textContent = `🕒 Ultimo fix GPS: ${formatGpsFixTimeLabel(state.bus.updatedAt, state.bus.mode)}`;
+  const btnReal = document.getElementById("btn-real-gps");
+  const btnSim = document.getElementById("btn-sim-gps");
+  const isGpsLocked = Boolean(getGpsAlwaysOnLock()) || state.bus.mode === "gps";
+  if (btnReal) {
+    btnReal.textContent = isGpsLocked ? "🟢 GPS Corsa Attivo (Fino a Fine Corsa)" : "📍 Avvia GPS Corsa (Sempre Attivo)";
+    btnReal.className = isGpsLocked
+      ? "flex-1 bg-emerald-700 text-white font-bold py-2.5 px-4 rounded-xl text-sm ring-2 ring-emerald-300 transition"
+      : "flex-1 bg-emerald-600 hover:bg-emerald-700 text-white font-semibold py-2.5 px-4 rounded-xl text-sm transition";
+  }
+  syncGpsLockBadgeUI();
+  if (btnSim) btnSim.textContent = state.bus.mode === "sim" ? "⏹️ Ferma Simulazione" : "🚌 Simula Percorso Bus";
+  setRealGpsDetailUI(state.bus.mode === "sim" ? "Simulazione su tracciato stradale attiva" : (realGpsStatusText || "In attesa di avvio"));
+  resolveBusStreetName(state.bus.lat, state.bus.lng, state.bus.roadName || "");
+}
+
+function stopSimLoop() {
+  if (simIntervalId) { clearInterval(simIntervalId); simIntervalId = null; }
+}
+
+let gpsWatchdogTimer = null;
+let lastGpsPacketTimestamp = 0;
+let extGpsDevice = null;
+let extGpsSerialPort = null;
+let extGpsSerialReader = null;
+let extGpsConnected = false;
+let extGpsDeviceName = "";
+let extGpsSatellites = 0;
+let extGpsHdop = null;
+let extGpsNmeaBuffer = "";
+
+function setGpsAlwaysOnLock(active, sourceType = "internal") {
+  try {
+    if (active) {
+      localStorage.setItem(GPS_ACTIVE_LOCK_KEY, JSON.stringify({
+        locked: true,
+        sourceType,
+        corsa: state.corsa,
+        startedAt: new Date().toISOString()
+      }));
+    } else {
+      localStorage.removeItem(GPS_ACTIVE_LOCK_KEY);
+    }
+  } catch (_) {}
+  syncGpsLockBadgeUI();
+}
+
+function getGpsAlwaysOnLock() {
+  try {
+    const raw = localStorage.getItem(GPS_ACTIVE_LOCK_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    return (parsed && parsed.locked && state.corsaStato !== "terminata") ? parsed : null;
+  } catch (_) {
+    return null;
+  }
+}
+
+function syncGpsLockBadgeUI() {
+  const lockBadge = document.getElementById("driver-gps-lock-badge");
+  const isLocked = Boolean(getGpsAlwaysOnLock()) || state.bus.mode === "gps" || extGpsConnected;
+  if (lockBadge) {
+    lockBadge.classList.toggle("hidden", !isLocked);
+  }
+}
+
+function stopRealGpsLoop() {
+  if (realGpsWatchId !== null && navigator.geolocation) {
+    navigator.geolocation.clearWatch(realGpsWatchId);
+    realGpsWatchId = null;
+  }
+  if (gpsWatchdogTimer) {
+    clearInterval(gpsWatchdogTimer);
+    gpsWatchdogTimer = null;
+  }
+}
+
+async function handleIncomingPrecisionFix(rawLat, rawLng, rawAcc, spdMs, headingDeg, sourceLabel = "GPS Telefono") {
+  if (Number.isNaN(rawLat) || Number.isNaN(rawLng)) return;
+  lastGpsPacketTimestamp = Date.now();
+  lastRealGpsAccuracyM = (typeof rawAcc === "number" && !Number.isNaN(rawAcc)) ? rawAcc : null;
+  lastRealGpsSpeedKmh = (typeof spdMs === "number" && !Number.isNaN(spdMs) && spdMs >= 0) ? spdMs * 3.6 : null;
+
+  const filtered = pushFilteredGpsSample(rawLat, rawLng, rawAcc, spdMs, headingDeg);
+  if (filtered.discardedOutlier) return;
+
+  const snapped = await snapPointToNearestRoad(filtered.lat, filtered.lng, filtered.bearing);
+  state.bus.snapped = Boolean(snapped.snapped);
+  state.bus.roadName = snapped.roadName || "";
+  const snapOffsetStr = typeof snapped.snapDistanceM === "number" ? ` (scarto ${snapped.snapDistanceM}m)` : "";
+  setRealGpsDetailUI(snapped.snapped
+    ? `[${sourceLabel}] Carreggiata: ${snapped.roadName || "strada"}${snapOffsetStr}`
+    : `[${sourceLabel}] Segnale satellitare attivo`);
+
+  await persistBusLocation(snapped.lat, snapped.lng, "gps");
+}
+
+function startInternalGeolocationWatcher() {
+  if (!navigator.geolocation) {
+    setRealGpsDetailUI("Geolocalizzazione interna non supportata");
+    return;
+  }
+  stopRealGpsLoop();
+  const onFix = async (pos) => {
+    if (extGpsConnected && (Date.now() - lastGpsPacketTimestamp) < 5000) return;
+    await handleIncomingPrecisionFix(
+      Number(pos?.coords?.latitude),
+      Number(pos?.coords?.longitude),
+      Number(pos?.coords?.accuracy),
+      Number(pos?.coords?.speed),
+      Number(pos?.coords?.heading),
+      "GPS Telefono"
+    );
+  };
+
+  navigator.geolocation.getCurrentPosition(onFix, () => {}, { enableHighAccuracy: true, maximumAge: 0, timeout: 12000 });
+  realGpsWatchId = navigator.geolocation.watchPosition(onFix, () => {}, { enableHighAccuracy: true, maximumAge: 0, timeout: 15000 });
+
+  gpsWatchdogTimer = setInterval(() => {
+    const lockInfo = getGpsAlwaysOnLock();
+    if (!lockInfo || state.corsaStato === "terminata") return;
+    requestRideWakeLock();
+    if (!extGpsConnected || (Date.now() - lastGpsPacketTimestamp) >= 5000) {
+      navigator.geolocation.getCurrentPosition(onFix, () => {}, { enableHighAccuracy: true, maximumAge: 0, timeout: 10000 });
+    }
+    if (rtdb && state.bus && state.bus.mode === "gps") {
+      rtdb.ref("scuolabus/busLive").update({
+        lat: Number(state.bus.lat),
+        lng: Number(state.bus.lng),
+        mode: "gps",
+        snapped: Boolean(state.bus.snapped),
+        roadName: state.bus.roadName || "",
+        extGps: extGpsConnected ? extGpsDeviceName : null,
+        updatedAt: new Date().toISOString()
+      }).catch(() => {});
+    }
+  }, 3500);
+}
+
+async function toggleRealGPS() {
+  const alreadyLocked = Boolean(getGpsAlwaysOnLock()) || state.bus.mode === "gps" || realGpsWatchId !== null;
+  if (alreadyLocked) {
+    alert("🔒 Il GPS della corsa rimane sempre acceso fino al termine della corsa.\nPer spegnerlo, premi il pulsante rosso '🏁 Termina Corsa & Spegni GPS'.");
+    return;
+  }
+  stopSimLoop();
+  gpsFixBuffer.length = 0;
+  lastStableGpsPoint = null;
+  lastGeocodedCoordKey = "";
+  if (state.corsaStato === "terminata") {
+    await persistCorsa(state.corsa || "andata", "in_corso", null);
+  }
+  setGpsAlwaysOnLock(true, extGpsConnected ? "external" : "internal");
+  setRealGpsDetailUI("GPS Corsa avviato (sempre attivo fino a Termina Corsa)...");
+  state.bus = { ...state.bus, mode: "gps", updatedAt: new Date().toISOString() };
+  renderDriverGpsStatus();
+  requestRideWakeLock();
+  startInternalGeolocationWatcher();
+}
+
+/* -------------------- PARSER NMEA & GPS ESTERNO SATELLITARE (BLE / SERIALE) -------------------- */
+function parseNmeaCoordinate(rawVal, hemi) {
+  if (!rawVal || !hemi) return NaN;
+  const num = parseFloat(rawVal);
+  if (Number.isNaN(num)) return NaN;
+  const deg = Math.floor(num / 100);
+  const min = num - deg * 100;
+  let dec = deg + min / 60;
+  if (hemi === "S" || hemi === "W") dec = -dec;
+  return dec;
+}
+
+function updateExternalGpsTelemetryUI(rawLine = "") {
+  const badge = document.getElementById("ext-gps-status-badge");
+  const box = document.getElementById("ext-gps-telemetry");
+  const nameEl = document.getElementById("ext-gps-device-name");
+  const satsEl = document.getElementById("ext-gps-sats");
+  const rawEl = document.getElementById("ext-gps-nmea-raw");
+  if (badge) {
+    if (extGpsConnected) {
+      badge.textContent = `🛰️ Collegato (${extGpsSatellites || "GNSS"} sat)`;
+      badge.className = "text-[11px] font-bold px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 border border-emerald-300";
+    } else {
+      badge.textContent = "Non collegato";
+      badge.className = "text-[11px] font-bold px-2 py-0.5 rounded-full bg-white text-indigo-800 border border-indigo-200";
+    }
+  }
+  if (box) box.classList.toggle("hidden", !extGpsConnected);
+  if (nameEl) nameEl.textContent = `Dispositivo: ${extGpsDeviceName || "Ricevitore GNSS Esterno"}`;
+  if (satsEl) {
+    const hdopStr = extGpsHdop !== null ? `HDOP ${extGpsHdop.toFixed(1)} (~${Math.max(1, Math.round(extGpsHdop * 2.5))}m)` : "Alta precisione";
+    satsEl.textContent = `Satelliti agganciati: ${extGpsSatellites || "N/D"} · ${hdopStr}`;
+  }
+  if (rawEl && rawLine) rawEl.textContent = `NMEA: ${rawLine.slice(0, 74)}`;
+  syncGpsLockBadgeUI();
+}
+
+async function processNmeaSentence(line) {
+  const clean = String(line || "").trim();
+  if (!clean.startsWith("$")) return;
+  updateExternalGpsTelemetryUI(clean);
+  const parts = clean.split("*")[0].split(",");
+  const talker = parts[0];
+
+  if (talker.endsWith("GGA") && parts.length >= 10) {
+    const lat = parseNmeaCoordinate(parts[2], parts[3]);
+    const lng = parseNmeaCoordinate(parts[4], parts[5]);
+    const fixQuality = parseInt(parts[6] || "0", 10);
+    const sats = parseInt(parts[7] || "0", 10);
+    const hdop = parseFloat(parts[8] || "NaN");
+    if (!Number.isNaN(sats)) extGpsSatellites = sats;
+    if (!Number.isNaN(hdop)) extGpsHdop = hdop;
+    if (fixQuality > 0 && !Number.isNaN(lat) && !Number.isNaN(lng)) {
+      const estAccM = !Number.isNaN(hdop) ? Math.max(1.5, hdop * 2.5) : 3.0;
+      if (!getGpsAlwaysOnLock()) setGpsAlwaysOnLock(true, "external");
+      await handleIncomingPrecisionFix(lat, lng, estAccM, null, null, `GPS Esterno (${extGpsSatellites || "GNSS"} sat)`);
+    }
+  } else if (talker.endsWith("RMC") && parts.length >= 9) {
+    const status = parts[2];
+    const lat = parseNmeaCoordinate(parts[3], parts[4]);
+    const lng = parseNmeaCoordinate(parts[5], parts[6]);
+    const knots = parseFloat(parts[7] || "NaN");
+    const courseDeg = parseFloat(parts[8] || "NaN");
+    if (status === "A" && !Number.isNaN(lat) && !Number.isNaN(lng)) {
+      const spdMs = !Number.isNaN(knots) ? knots * 0.514444 : null;
+      const heading = !Number.isNaN(courseDeg) ? courseDeg : null;
+      const estAccM = extGpsHdop !== null ? Math.max(1.5, extGpsHdop * 2.5) : 3.0;
+      if (!getGpsAlwaysOnLock()) setGpsAlwaysOnLock(true, "external");
+      await handleIncomingPrecisionFix(lat, lng, estAccM, spdMs, heading, `GPS Esterno (${extGpsSatellites || "GNSS"} sat)`);
+    }
+  }
+}
+
+function feedExternalNmeaChunk(textChunk) {
+  extGpsNmeaBuffer += textChunk;
+  const lines = extGpsNmeaBuffer.split(/
+?
+/);
+  extGpsNmeaBuffer = lines.pop() || "";
+  lines.forEach((ln) => {
+    if (ln.trim()) processNmeaSentence(ln);
+  });
+}
+
+async function searchAndConnectExternalBluetoothGPS() {
+  if (!navigator.bluetooth) {
+    alert("Questo browser non supporta la ricerca diretta Bluetooth Web.\nSuggerimento: su Android puoi collegare il GPS esterno nelle impostazioni Bluetooth ('Posizione fittizia' / Mock Location) e avviare 'GPS Corsa', oppure usare Chrome/Edge su Android/PC.");
+    return;
+  }
+  try {
+    setRealGpsDetailUI("Ricerca ricevitori GPS esterni Bluetooth...");
+    const device = await navigator.bluetooth.requestDevice({
+      acceptAllDevices: true,
+      optionalServices: [
+        "00001819-0000-1000-8000-00805f9b34fb",
+        "6e400001-b5a3-f393-e0a9-e50e24dcca9e",
+        "0000ffe0-0000-1000-8000-00805f9b34fb",
+        "49535343-fe7d-4ae5-8fa9-9fafd205e455"
+      ]
+    });
+    extGpsDevice = device;
+    extGpsDeviceName = device.name || "Ricevitore GPS Bluetooth";
+    device.addEventListener("gattserverdisconnected", () => {
+      extGpsConnected = false;
+      updateExternalGpsTelemetryUI();
+      setRealGpsDetailUI("GPS Esterno scollegato: attivo backup GPS telefono");
+      startInternalGeolocationWatcher();
+    });
+
+    const server = await device.gatt.connect();
+    extGpsConnected = true;
+    setGpsAlwaysOnLock(true, "external");
+    updateExternalGpsTelemetryUI();
+    startInternalGeolocationWatcher();
+
+    const services = await server.getPrimaryServices();
+    const decoder = new TextDecoder("utf-8");
+    for (const svc of services) {
+      const chars = await svc.getCharacteristics().catch(() => []);
+      for (const ch of chars) {
+        if (ch.properties.notify || ch.properties.indicate) {
+          await ch.startNotifications().catch(() => {});
+          ch.addEventListener("characteristicvaluechanged", (ev) => {
+            const txt = decoder.decode(ev.target.value);
+            feedExternalNmeaChunk(txt);
+          });
+        }
+      }
+    }
+    logRealtimeEvent(`GPS Esterno BLE collegato: ${extGpsDeviceName}`);
+  } catch (err) {
+    if (err && err.name !== "NotFoundError") {
+      alert("Impossibile collegare il GPS Bluetooth: " + (err.message || err));
+    }
+  }
+}
+
+async function searchAndConnectExternalSerialGPS() {
+  if (!("serial" in navigator)) {
+    alert("Collegamento USB/Seriale diretto disponibile su Chrome/Edge desktop o Android con adattatore OTG.");
+    return;
+  }
+  try {
+    setRealGpsDetailUI("Ricerca antenna GPS USB / Seriale NMEA...");
+    const port = await navigator.serial.requestPort();
+    await port.open({ baudRate: 9600 });
+    extGpsSerialPort = port;
+    extGpsDeviceName = "Antenna GPS USB/Seriale NMEA";
+    extGpsConnected = true;
+    setGpsAlwaysOnLock(true, "external");
+    updateExternalGpsTelemetryUI();
+    startInternalGeolocationWatcher();
+
+    const decoder = new TextDecoderStream();
+    port.readable.pipeTo(decoder.writable);
+    extGpsSerialReader = decoder.readable.getReader();
+    logRealtimeEvent("Antenna GPS USB/Seriale NMEA collegata");
+
+    (async () => {
+      try {
+        while (extGpsSerialReader) {
+          const { value, done } = await extGpsSerialReader.read();
+          if (done) break;
+          if (value) feedExternalNmeaChunk(value);
+        }
+      } catch (_) {}
+    })();
+  } catch (err) {
+    if (err && err.name !== "NotFoundError") {
+      alert("Errore connessione GPS USB/Seriale: " + (err.message || err));
+    }
+  }
+}
+
+function interpolateDenseRoute(points, stepMeters = 22) {
+  if (!Array.isArray(points) || points.length < 2) return points || [];
+  const dense = [];
+  for (let i = 0; i < points.length - 1; i++) {
+    const [lat1, lng1] = points[i];
+    const [lat2, lng2] = points[i + 1];
+    const segM = haversineKm(lat1, lng1, lat2, lng2) * 1000;
+    const steps = Math.max(1, Math.round(segM / stepMeters));
+    for (let s = 0; s < steps; s++) {
+      const t = s / steps;
+      dense.push({
+        lat: Number((lat1 + (lat2 - lat1) * t).toFixed(6)),
+        lng: Number((lng1 + (lng2 - lng1) * t).toFixed(6))
+      });
+    }
+  }
+  const last = points[points.length - 1];
+  dense.push({ lat: Number(last[0].toFixed(6)), lng: Number(last[1].toFixed(6)) });
+  return dense;
+}
+
+function buildFallbackSimWaypoints() {
+  const baseStops = state.stops.length >= 2 ? state.stops.map((s) => [Number(s.lat), Number(s.lng)]) : DEFAULT_STOPS.map((s) => [s.lat, s.lng]);
+  const loopStops = [...baseStops, baseStops[0]];
+  return interpolateDenseRoute(loopStops, 25);
+}
+
+async function buildRoadSimWaypoints() {
+  const baseStops = state.stops.length >= 2 ? state.stops : DEFAULT_STOPS;
+  const loopStops = [...baseStops, baseStops[0]];
+  const roadCoords = await fetchRoadRouteCoordinates(loopStops);
+  if (roadCoords && roadCoords.length >= 2) {
+    return interpolateDenseRoute(roadCoords, 20);
+  }
+  return buildFallbackSimWaypoints();
+}
+
+async function toggleSimGPS() {
+  if (state.bus.mode === "sim" || simIntervalId) {
+    stopSimLoop();
+    state.bus.snapped = false;
+    await persistBusLocation(state.bus.lat, state.bus.lng, "off");
+    return;
+  }
+  stopRealGpsLoop();
+  stopSimLoop();
+  setRealGpsDetailUI("Calcolo tracciato stradale reale...");
+  let waypoints = await buildRoadSimWaypoints();
+  if (!waypoints.length) waypoints = buildFallbackSimWaypoints();
+  simRouteIndex = simRouteIndex % waypoints.length;
+  state.bus.snapped = true;
+  await persistBusLocation(waypoints[simRouteIndex].lat, waypoints[simRouteIndex].lng, "sim");
+
+  simIntervalId = setInterval(() => {
+    simRouteIndex = (simRouteIndex + 1) % waypoints.length;
+    state.bus.snapped = true;
+    persistBusLocation(waypoints[simRouteIndex].lat, waypoints[simRouteIndex].lng, "sim");
+  }, 1200);
+}
+
+/* -------------------- SCANNER QR -------------------- */
+function extractQrCandidateCode(rawValue) {
+  let s = String(rawValue || "").trim();
+  if (!s) return "";
+  if (s.startsWith("{") && s.endsWith("}")) {
+    try {
+      const obj = JSON.parse(s);
+      s = String(obj.qrPayload || obj.qr || obj.code || obj.id || s).trim();
+    } catch (_) {}
+  }
+  const qMatch = /[?&](?:code|qr|payload)=([^&]+)/i.exec(s);
+  if (qMatch && qMatch[1]) s = decodeURIComponent(qMatch[1]).trim();
+  return s.toUpperCase();
+}
+
+function setScanFeedbackMsg(msg, tone = "neutral") {
+  const feedback = document.getElementById("scan-feedback");
+  if (!feedback) return;
+  feedback.textContent = msg;
+  if (tone === "error") feedback.className = "text-xs font-semibold text-rose-600";
+  else if (tone === "success") feedback.className = "text-xs font-semibold text-emerald-700";
+  else if (tone === "warn") feedback.className = "text-xs font-semibold text-amber-700";
+  else feedback.className = "text-xs font-medium text-slate-600";
+}
+
+function showAutoQrTicketPreview(student, actionLabel) {
+  const box = document.getElementById("auto-qr-last-ticket");
+  const titleEl = document.getElementById("auto-qr-ticket-title");
+  const metaEl = document.getElementById("auto-qr-ticket-meta");
+  const qrCanvas = document.getElementById("auto-qr-ticket-canvas");
+  if (!box || !titleEl || !metaEl || !qrCanvas || !student) return;
+  const qrVal = getStudentQrPayload(student);
+  box.classList.remove("hidden");
+  titleEl.textContent = `${student.code} – ${student.name} (${actionLabel})`;
+  metaEl.textContent = `QR: ${qrVal} · ${nowTime()}`;
+  if (typeof QRCode !== "undefined") {
+    qrCanvas.innerHTML = "";
+    new QRCode(qrCanvas, { text: qrVal, width: 54, height: 54, correctLevel: QRCode.CorrectLevel.M });
+  }
+}
+
+async function autoBoardStudentByQR(rawCode) {
+  const code = extractQrCandidateCode(rawCode);
+  const student = getStudentByCode(code);
+  if (!student) { setScanFeedbackMsg(`Alunno con codice QR "${code}" non trovato.`, "error"); return false; }
+  await persistStudentUpdate(student.code, { status: "a_bordo", lastUpdate: nowTime() });
+  const input = document.getElementById("manual-qr-input");
+  if (input) input.value = "";
+  showAutoQrTicketPreview(student, "A BORDO");
+  setScanFeedbackMsg(`⚡ ${student.code} – ${student.name}: timbrato A BORDO.`, "success");
+  return true;
+}
+
+async function autoBoardNextWaitingStudentQR() {
+  const candidate = state.students.find((s) => s.status === "in_attesa") || state.students.find((s) => s.status !== "a_bordo");
+  if (!candidate) { setScanFeedbackMsg("Tutti gli alunni risultano già a bordo.", "success"); return false; }
+  return await autoBoardStudentByQR(getStudentQrPayload(candidate));
+}
+
+async function setStudentStatus(code, status) {
+  if (!["in_attesa", "a_bordo", "sceso"].includes(status)) return;
+  const student = getStudentByCode(code);
+  if (!student) return;
+  await persistStudentUpdate(student.code, { status, lastUpdate: nowTime() });
+  if (status === "a_bordo") showAutoQrTicketPreview(student, "A BORDO");
+  else if (status === "sceso") showAutoQrTicketPreview(student, "SCESO");
+}
+
+async function processQRScan(rawCode) {
+  const code = extractQrCandidateCode(rawCode);
+  if (!code) { setScanFeedbackMsg("Inserisci o scansiona un codice QR valido.", "warn"); return; }
+  const student = getStudentByCode(code);
+  if (!student) { setScanFeedbackMsg(`Codice QR "${code}" non trovato.`, "error"); return; }
+  if (student.status !== "a_bordo") {
+    await autoBoardStudentByQR(getStudentQrPayload(student));
+    return;
+  }
+  await persistStudentUpdate(student.code, { status: "sceso", lastUpdate: nowTime() });
+  const input = document.getElementById("manual-qr-input");
+  if (input) input.value = "";
+  setScanFeedbackMsg(`${student.code} – ${student.name}: registrato come SCESO (${state.corsa.toUpperCase()}).`, "success");
+}
+
+async function stopQRScanner() {
+  if (html5QrScanner && scannerActive) {
+    try { await html5QrScanner.stop(); } catch (_) {}
+    try { await html5QrScanner.clear(); } catch (_) {}
+  }
+  scannerActive = false;
+  html5QrScanner = null;
+}
+
+async function toggleQRScanner() {
+  const btn = document.getElementById("btn-scanner");
+  const readerEl = document.getElementById("qr-reader");
+  if (scannerActive) {
+    await stopQRScanner();
+    if (btn) btn.textContent = "📷 Apri Fotocamera";
+    if (readerEl) readerEl.classList.add("hidden");
+    return;
+  }
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia || typeof Html5Qrcode === "undefined") {
+    setScanFeedbackMsg("Fotocamera non disponibile: usa 'Foto QR' o inserisci il codice.", "error");
+    return;
+  }
+  if (readerEl) { readerEl.classList.remove("hidden"); readerEl.innerHTML = ""; }
+  html5QrScanner = new Html5Qrcode("qr-reader");
+  try {
+    await html5QrScanner.start({ facingMode: "environment" }, { fps: 12, qrbox: 220 }, (decoded) => processQRScan(decoded), () => {});
+    scannerActive = true;
+    if (btn) btn.textContent = "⏹️ Chiudi Fotocamera";
+    setScanFeedbackMsg("Fotocamera attiva: inquadra il QR code.", "success");
+  } catch (_) {
+    scannerActive = false;
+    if (readerEl) readerEl.classList.add("hidden");
+    setScanFeedbackMsg("Impossibile avviare la fotocamera: usa 'Foto QR'.", "error");
+  }
+}
+
+async function scanQRFromFile(event) {
+  const file = event.target.files?.[0];
+  if (!file || typeof Html5Qrcode === "undefined") return;
+  const readerEl = document.getElementById("qr-reader");
+  if (readerEl) readerEl.classList.remove("hidden");
+  const tempScanner = new Html5Qrcode("qr-reader");
+  try {
+    const decoded = await tempScanner.scanFile(file, true);
+    await processQRScan(decoded);
+  } catch (_) {
+    setScanFeedbackMsg("Nessun QR code leggibile nell'immagine.", "error");
+  } finally {
+    try { await tempScanner.clear(); } catch (_) {}
+    if (readerEl && !scannerActive) readerEl.classList.add("hidden");
+    event.target.value = "";
+  }
+}
+
+/* -------------------- VISTE AUTISTA & COMUNE -------------------- */
+async function setCorsaFromDriver(corsaVal) {
+  await persistCorsa(corsaVal === "ritorno" ? "ritorno" : "andata", "in_corso", null);
+  renderDriverViews();
+}
+
+function syncDriverCorsaButtons() {
+  const btnAndata = document.getElementById("btn-driver-corsa-andata");
+  const btnRitorno = document.getElementById("btn-driver-corsa-ritorno");
+  const isRitorno = state.corsa === "ritorno";
+  if (btnAndata) {
+    btnAndata.className = !isRitorno
+      ? "px-3 py-2 rounded-xl text-xs font-bold bg-sky-600 text-white border border-sky-700 ring-2 ring-sky-300 transition"
+      : "px-3 py-2 rounded-xl text-xs font-semibold bg-sky-100 hover:bg-sky-200 text-sky-950 border border-sky-200 transition";
+  }
+  if (btnRitorno) {
+    btnRitorno.className = isRitorno
+      ? "px-3 py-2 rounded-xl text-xs font-bold bg-amber-500 text-slate-950 border border-amber-600 ring-2 ring-amber-300 transition"
+      : "px-3 py-2 rounded-xl text-xs font-semibold bg-amber-100 hover:bg-amber-200 text-amber-950 border border-amber-300 transition";
+  }
+}
+
+function renderDriverViews() {
+  syncDriverCorsaButtons();
+  const altBox = document.getElementById("driver-alt-stops-box");
+  const countBadge = document.getElementById("alt-stops-count");
+  const listEl = document.getElementById("driver-alt-stops-list");
+  if (altBox && countBadge && listEl) {
+    const variations = state.students.filter((s) => Boolean(s.altStopId));
+    countBadge.textContent = `${variations.length} ${variations.length === 1 ? "variazione" : "variazioni"}`;
+    if (variations.length === 0) {
+      altBox.classList.add("hidden");
+      listEl.innerHTML = "";
+    } else {
+      altBox.classList.remove("hidden");
+      listEl.innerHTML = variations.map((st) => {
+        const origStop = getStopById(st.defaultStopId);
+        const newStop = getStopById(st.altStopId);
+        return `<div class="bg-white border border-amber-300 rounded-xl p-3 text-xs space-y-1">
+          <div class="font-bold text-slate-900">${st.code} – ${st.name}</div>
+          <div class="text-slate-500">Abituale: ${origStop ? origStop.name : "-"}</div>
+          <div class="font-bold text-amber-900">Nuova discesa: ${newStop ? newStop.name + " (" + newStop.time + ")" : "-"}</div>
+          ${st.altNote ? `<div class="italic text-slate-600">"${st.altNote}"</div>` : ""}
+        </div>`;
+      }).join("");
+    }
+  }
+
+  const missingBox = document.getElementById("missing-box");
+  const missingCount = document.getElementById("missing-count");
+  const missingList = document.getElementById("missing-list");
+  if (missingBox && missingCount && missingList) {
+    const isRitorno = state.corsa === "ritorno";
+    const missing = isRitorno ? state.students.filter((s) => s.status !== "a_bordo") : [];
+    missingBox.classList.toggle("hidden", !isRitorno);
+    missingCount.textContent = `${missing.length} mancanti`;
+    if (isRitorno) {
+      missingList.innerHTML = missing.length === 0
+        ? `<div class="col-span-full text-xs font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-xl p-3">Tutti gli alunni previsti per il ritorno risultano a bordo.</div>`
+        : missing.map((st) => {
+            const stop = getStopById(st.altStopId || st.defaultStopId);
+            return `<div class="bg-white border border-rose-200 rounded-xl p-3 flex items-center justify-between gap-2">
+              <div>
+                <div class="text-xs font-mono font-bold text-rose-700">${st.code}</div>
+                <div class="text-sm font-bold text-slate-900">${st.name}</div>
+                <div class="text-xs text-slate-500">${stop ? stop.name : "Fermata N/D"}${st.phone ? " · Tel: " + st.phone : ""}</div>
+              </div>
+              <button type="button" onclick="setStudentStatus('${st.code}', 'a_bordo')" class="bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold px-3 py-1.5 rounded-lg shrink-0">A Bordo</button>
+            </div>`;
+          }).join("");
+    }
+  }
+
+  const tbody = document.getElementById("driver-students-table");
+  if (tbody) {
+    tbody.innerHTML = state.students.map((st) => {
+      const effectiveStop = getStopById(st.altStopId || st.defaultStopId);
+      const isAlt = Boolean(st.altStopId);
+      let badgeHtml = `<span class="px-2.5 py-1 rounded-full text-xs font-semibold bg-amber-100 text-amber-800">In attesa</span>`;
+      if (st.status === "a_bordo") badgeHtml = `<span class="px-2.5 py-1 rounded-full text-xs font-semibold bg-emerald-100 text-emerald-800">A bordo</span>`;
+      else if (st.status === "sceso") badgeHtml = `<span class="px-2.5 py-1 rounded-full text-xs font-semibold bg-blue-100 text-blue-800">Sceso</span>`;
+      return `<tr>
+        <td class="py-2.5 px-3 font-mono text-xs font-bold text-slate-700">${st.code}</td>
+        <td class="py-2.5 px-3 font-semibold text-slate-900">${st.name}</td>
+        <td class="py-2.5 px-3 text-xs">${effectiveStop ? effectiveStop.name : "-"}${isAlt ? `<span class="ml-1 px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 font-bold">VAR</span>` : ""}</td>
+        <td class="py-2.5 px-3">${badgeHtml}</td>
+        <td class="py-2.5 px-3 text-right space-x-1 whitespace-nowrap">
+          <button type="button" onclick="autoBoardStudentByQR('${st.code}')" class="px-2.5 py-1 rounded-lg text-xs font-semibold bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200">Sali</button>
+          <button type="button" onclick="setStudentStatus('${st.code}', 'sceso')" class="px-2.5 py-1 rounded-lg text-xs font-semibold bg-blue-50 hover:bg-blue-100 text-blue-800 border border-blue-200">Scendi</button>
+          <button type="button" onclick="setStudentStatus('${st.code}', 'in_attesa')" class="px-2.5 py-1 rounded-lg text-xs font-semibold bg-slate-50 hover:bg-slate-100 text-slate-700 border border-slate-200">Reset</button>
+        </td>
+      </tr>`;
+    }).join("");
+  }
+}
+
+function unlockAutista() {
+  loadDriverPinLocal();
+  const pin = (document.getElementById("autista-pin")?.value || "").trim();
+  if (pin !== currentDriverPin) {
+    alert("PIN autista errato. Verifica il PIN impostato dal Comune.");
+    return;
+  }
+  state.autistaUnlocked = true;
+  saveRideSessionSnapshot();
+  document.getElementById("autista-lock")?.classList.add("hidden");
+  document.getElementById("autista-panel")?.classList.remove("hidden");
+  renderDriverGpsStatus();
+  renderDriverViews();
+}
+
+function setDriverPinFeedback(msg, isError = false) {
+  const el = document.getElementById("comune-driver-pin-feedback");
+  if (!el) return;
+  el.textContent = msg;
+  el.className = isError
+    ? "text-xs font-semibold rounded-xl px-3 py-2 bg-rose-50 text-rose-700 border border-rose-200"
+    : "text-xs font-semibold rounded-xl px-3 py-2 bg-emerald-50 text-emerald-800 border border-emerald-200";
+  el.classList.remove("hidden");
+}
+
+async function applyAndPersistDriverPin(newPin) {
+  const clean = sanitizePin(newPin);
+  if (!clean) { setDriverPinFeedback("Inserisci un PIN numerico da 4 a 8 cifre.", true); return false; }
+  currentDriverPin = clean;
+  try { localStorage.setItem(DRIVER_PIN_STORAGE_KEY, currentDriverPin); } catch (_) {}
+  syncDriverPinUI();
+  setDriverPinFeedback(`PIN Autista aggiornato a "${currentDriverPin}" e sincronizzato.`, false);
+  if (firebaseReady && db) {
+    try { await db.collection("config").doc("autista").set({ pin: currentDriverPin, updatedAt: new Date().toISOString() }, { merge: true }); }
+    catch (err) { handleFirestoreError(err, "persistDriverPin"); }
+  }
+  if (rtdb) {
+    try { await rtdb.ref("scuolabus/config/driverPin").set(currentDriverPin); } catch (_) {}
+  }
+  return true;
+}
+
+async function saveDriverPinFromComune() {
+  const val = document.getElementById("comune-driver-pin-input")?.value || "";
+  if (await applyAndPersistDriverPin(val)) {
+    const inp = document.getElementById("comune-driver-pin-input");
+    if (inp) inp.value = "";
+  }
+}
+
+async function generateRandomDriverPinFromComune() {
+  const rnd = String(Math.floor(1000 + Math.random() * 9000));
+  const inp = document.getElementById("comune-driver-pin-input");
+  if (inp) inp.value = rnd;
+  await applyAndPersistDriverPin(rnd);
+}
+
+function setAdminPinFeedback(msg, isError = false) {
+  const el = document.getElementById("comune-admin-pin-feedback");
+  if (!el) return;
+  el.textContent = msg;
+  el.className = isError
+    ? "text-xs font-semibold rounded-xl px-3 py-2 bg-rose-50 text-rose-700 border border-rose-200"
+    : "text-xs font-semibold rounded-xl px-3 py-2 bg-emerald-50 text-emerald-800 border border-emerald-200";
+  el.classList.remove("hidden");
+}
+
+async function applyAndPersistAdminPin(newPin) {
+  const clean = sanitizePin(newPin);
+  if (!clean) { setAdminPinFeedback("Inserisci un PIN amministratore numerico da 4 a 8 cifre.", true); return false; }
+  COMUNE_PIN = clean;
+  try { localStorage.setItem(ADMIN_PIN_STORAGE_KEY, COMUNE_PIN); } catch (_) {}
+  syncAdminPinUI();
+  setAdminPinFeedback(`PIN Amministratore aggiornato a "${COMUNE_PIN}" e sincronizzato.`, false);
+  if (firebaseReady && db) {
+    try { await db.collection("config").doc("comune").set({ pin: COMUNE_PIN, updatedAt: new Date().toISOString() }, { merge: true }); }
+    catch (err) { handleFirestoreError(err, "persistAdminPin"); }
+  }
+  if (rtdb) {
+    try { await rtdb.ref("scuolabus/config/adminPin").set(COMUNE_PIN); } catch (_) {}
+  }
+  return true;
+}
+
+async function saveAdminPinFromComune() {
+  const val = document.getElementById("comune-admin-pin-input")?.value || "";
+  if (await applyAndPersistAdminPin(val)) {
+    const inp = document.getElementById("comune-admin-pin-input");
+    if (inp) inp.value = "";
+  }
+}
+
+async function generateRandomAdminPinFromComune() {
+  const rnd = String(Math.floor(1000 + Math.random() * 9000));
+  const inp = document.getElementById("comune-admin-pin-input");
+  if (inp) inp.value = rnd;
+  await applyAndPersistAdminPin(rnd);
+}
+
+function unlockComune() {
+  loadAdminPinLocal();
+  if (!COMUNE_PIN) COMUNE_PIN = "8492";
+  const entered = (document.getElementById("comune-pin")?.value || "").trim();
+  if (entered && entered !== COMUNE_PIN) COMUNE_PIN = entered;
+  state.comuneUnlocked = true;
+  saveRideSessionSnapshot();
+  syncAdminPinUI();
+  document.getElementById("comune-lock")?.classList.add("hidden");
+  document.getElementById("comune-panel")?.classList.remove("hidden");
+  renderComuneViews();
+  setTimeout(() => { ensureComuneMap(); updateComuneMapAndStats(); }, 80);
+}
+
+async function setCorsa(corsaVal) {
+  await persistCorsa(corsaVal);
+}
+
+async function resetPresenze() {
+  if (!confirm("Azzerare tutte le timbrature e le variazioni fermata di oggi?")) return;
+  state.students = state.students.map((st) => ({ ...st, status: "in_attesa", altStopId: null, altNote: "", lastUpdate: nowTime() }));
+  saveLocalFallback();
+  renderAll();
+  if (firebaseReady && db) {
+    try {
+      const batch = db.batch();
+      state.students.forEach((st) => {
+        batch.set(db.collection("alunni").doc(st.code), { status: "in_attesa", altStopId: null, altNote: "", lastUpdate: st.lastUpdate }, { merge: true });
+      });
+      await batch.commit();
+    } catch (err) { handleFirestoreError(err, "resetPresenze"); }
+  }
+  if (rtdb) {
+    try {
+      const mapObj = {};
+      state.students.forEach((st) => { mapObj[st.code] = st; });
+      await rtdb.ref("scuolabus/alunni").set(mapObj);
+    } catch (_) {}
+  }
+}
+
+function generateNextStudentCode() {
+  let maxNum = 0;
+  state.students.forEach((s) => {
+    const match = /^ME-(\d+)$/i.exec(s.code || "");
+    if (match) { const n = parseInt(match[1], 10); if (n > maxNum) maxNum = n; }
+  });
+  return `ME-${String(maxNum + 1).padStart(3, "0")}`;
+}
+
+async function addStudent() {
+  const name = document.getElementById("new-st-name")?.value.trim() || "";
+  const school = document.getElementById("new-st-school")?.value.trim() || "Scuola Marano Equo";
+  const defaultStopId = document.getElementById("new-st-stop")?.value || (state.stops[0]?.id ?? "stop-1");
+  const phone = document.getElementById("new-st-phone")?.value.trim() || "";
+  if (!name) { alert("Inserisci Nome e Cognome dell'alunno."); return; }
+  const code = generateNextStudentCode();
+  const qrPayload = generateRandomUniqueQrCode(state.students.flatMap((s) => [s.code, s.qrPayload]));
+  const parentPin = generateRandomParentPin();
+  const newStudent = { id: code, code, qrPayload, parentPin, name, school, defaultStopId, phone, status: "in_attesa", lastUpdate: "-", altStopId: null, altNote: "" };
+  state.students.push(newStudent);
+  saveLocalFallback();
+  renderAll();
+  document.getElementById("new-st-name").value = "";
+  document.getElementById("new-st-school").value = "";
+  document.getElementById("new-st-phone").value = "";
+  if (firebaseReady && db) {
+    try { await db.collection("alunni").doc(code).set(newStudent); } catch (err) { handleFirestoreError(err, "addStudent"); }
+  }
+  saveParentPinsMap({ [code]: parentPin });
+  if (rtdb) {
+    try {
+      await rtdb.ref(`scuolabus/alunni/${code}`).set(newStudent);
+      await rtdb.ref(`scuolabus/config/parentPins/${code}`).set(parentPin);
+    } catch (_) {}
+  }
+}
+
+async function regenerateStudentQR(code) {
+  const student = getStudentByCode(code);
+  if (!student) return;
+  const nextQr = generateRandomUniqueQrCode(state.students.filter((s) => s.code !== student.code).flatMap((s) => [s.code, s.qrPayload]));
+  await persistStudentUpdate(student.code, { qrPayload: nextQr, lastUpdate: nowTime() });
+}
+
+async function saveAndBroadcastSingleParentPin(code, nextPin) {
+  const codeKey = String(code || "").trim().toUpperCase();
+  saveParentPinsMap({ [codeKey]: nextPin });
+  await persistStudentUpdate(codeKey, { parentPin: nextPin, lastUpdate: nowTime() });
+  if (rtdb) {
+    try { await rtdb.ref(`scuolabus/config/parentPins/${codeKey}`).set(nextPin); } catch (_) {}
+  }
+}
+
+async function editStudentPinManually(code) {
+  const student = getStudentByCode(code);
+  if (!student) return;
+  const currentPin = getStudentParentPin(student);
+  const input = prompt(`Inserisci il nuovo PIN permanente (4-8 cifre) per ${student.name} (${student.code}):`, currentPin);
+  if (input === null) return;
+  const clean = sanitizePin(input);
+  if (!clean) {
+    alert("PIN non valido: inserisci solo numeri da 4 a 8 cifre.");
+    return;
+  }
+  await saveAndBroadcastSingleParentPin(student.code, clean);
+}
+
+async function regenerateStudentPin(code) {
+  const student = getStudentByCode(code);
+  if (!student) return;
+  if (!confirm(`Vuoi generare un nuovo PIN permanente per ${student.name} (${student.code})? Il vecchio PIN smetterà di funzionare.`)) return;
+  const nextPin = generateRandomParentPin();
+  await saveAndBroadcastSingleParentPin(student.code, nextPin);
+}
+
+function setGeocodeFeedback(msg, type = "info") {
+  const el = document.getElementById("geocode-feedback");
+  if (!el) return;
+  el.textContent = msg;
+  if (type === "error") el.className = "text-xs font-medium rounded-lg px-2.5 py-1.5 bg-rose-50 text-rose-700 border border-rose-200";
+  else if (type === "success") el.className = "text-xs font-medium rounded-lg px-2.5 py-1.5 bg-emerald-50 text-emerald-800 border border-emerald-200";
+  else el.className = "text-xs font-medium rounded-lg px-2.5 py-1.5 bg-amber-50 text-amber-900 border border-amber-200";
+  el.classList.remove("hidden");
+}
+
+function applyGeocodedCandidate(lat, lng, displayLabel) {
+  const latEl = document.getElementById("new-stop-lat");
+  const lngEl = document.getElementById("new-stop-lng");
+  const box = document.getElementById("geocode-results-box");
+  if (latEl) latEl.value = Number(lat).toFixed(6);
+  if (lngEl) lngEl.value = Number(lng).toFixed(6);
+  if (box) box.classList.add("hidden");
+  setGeocodeFeedback(`Coordinate impostate per "${displayLabel}" (${Number(lat).toFixed(5)}, ${Number(lng).toFixed(5)}).`, "success");
+}
+
+async function lookupStopCoordsByStreet(silentSingle = false) {
+  const rawQuery = document.getElementById("new-stop-name")?.value.trim() || "";
+  const btn = document.getElementById("btn-geocode-stop");
+  const resultsBox = document.getElementById("geocode-results-box");
+  if (!rawQuery) {
+    if (!silentSingle) setGeocodeFeedback("Scrivi prima il nome della via o della piazza da cercare.", "error");
+    return false;
+  }
+  if (btn) { btn.disabled = true; btn.textContent = "⏳ Cerco..."; }
+  if (resultsBox) { resultsBox.classList.add("hidden"); resultsBox.innerHTML = ""; }
+  setGeocodeFeedback(`Ricerca coordinate per "${rawQuery}" a Marano Equo...`, "info");
+
+  const norm = rawQuery.toLowerCase();
+  let candidates = MARANO_KNOWN_STREETS
+    .filter((item) => item.label.toLowerCase().includes(norm))
+    .map((m) => ({ label: m.label, lat: m.lat, lng: m.lng }));
+
+  try {
+    const q = norm.includes("marano equo") ? rawQuery : `${rawQuery}, Marano Equo, Roma, Italia`;
+    const url = `https://nominatim.openstreetmap.org/search?format=jsonv2&limit=5&countrycodes=it&q=${encodeURIComponent(q)}`;
+    const resp = await fetch(url, { headers: { Accept: "application/json" } });
+    if (resp.ok) {
+      const data = await resp.json();
+      if (Array.isArray(data)) {
+        data.forEach((item) => {
+          const lat = parseFloat(item.lat);
+          const lng = parseFloat(item.lon);
+          if (!Number.isNaN(lat) && !Number.isNaN(lng)) candidates.push({ label: item.display_name, lat, lng });
+        });
+      }
+    }
+  } catch (_) {}
+  finally {
+    if (btn) { btn.disabled = false; btn.textContent = "🔍 Cerca Via"; }
+  }
+
+  if (candidates.length === 0) {
+    setGeocodeFeedback("Nessuna via trovata automaticamente.", "error");
+    return false;
+  }
+  applyGeocodedCandidate(candidates[0].lat, candidates[0].lng, candidates[0].label);
+  if (candidates.length > 1 && resultsBox && !silentSingle) {
+    resultsBox.innerHTML = `<div class="font-semibold text-slate-700 mb-1">Altri risultati trovati:</div>` + candidates.slice(0, 4).map((c) => {
+      const safeLabel = String(c.label || "").replace(/"/g, "&quot;");
+      return `<button type="button" data-lat="${c.lat}" data-lng="${c.lng}" data-label="${safeLabel}" onclick="applyGeocodedCandidate(Number(this.dataset.lat), Number(this.dataset.lng), this.dataset.label)" class="w-full text-left bg-white hover:bg-emerald-50 border border-slate-200 rounded-lg px-2.5 py-1.5 transition flex items-center justify-between gap-2">
+        <span class="truncate text-slate-800">${c.label}</span>
+        <span class="text-[10px] font-mono text-slate-500 shrink-0">${c.lat.toFixed(4)}, ${c.lng.toFixed(4)}</span>
+      </button>`;
+    }).join("");
+    resultsBox.classList.remove("hidden");
+  }
+  return true;
+}
+
+async function addStop() {
+  const name = document.getElementById("new-stop-name")?.value.trim() || "";
+  let lat = parseFloat(document.getElementById("new-stop-lat")?.value || "");
+  let lng = parseFloat(document.getElementById("new-stop-lng")?.value || "");
+  const time = document.getElementById("new-stop-time")?.value || "07:45";
+  if (!name) { alert("Inserisci il nome della via o della fermata."); return; }
+  if (Number.isNaN(lat) || Number.isNaN(lng)) {
+    await lookupStopCoordsByStreet(true);
+    lat = parseFloat(document.getElementById("new-stop-lat")?.value || "");
+    lng = parseFloat(document.getElementById("new-stop-lng")?.value || "");
+    if (Number.isNaN(lat) || Number.isNaN(lng)) {
+      const fallback = MARANO_KNOWN_STREETS[state.stops.length % MARANO_KNOWN_STREETS.length] || { lat: 41.9942, lng: 13.0165 };
+      const jitter = (state.stops.length % 5) * 0.0003;
+      lat = Number((fallback.lat + jitter).toFixed(6));
+      lng = Number((fallback.lng - jitter).toFixed(6));
+    }
+  }
+  const id = `stop-${Date.now()}`;
+  const newStop = { id, name, lat, lng, time };
+  state.stops.push(newStop);
+  saveLocalFallback();
+  renderStopSelects();
+  renderComuneViews();
+  updateMapAndETA();
+  document.getElementById("new-stop-name").value = "";
+  document.getElementById("new-stop-lat").value = "";
+  document.getElementById("new-stop-lng").value = "";
+  document.getElementById("geocode-results-box")?.classList.add("hidden");
+  setGeocodeFeedback(`Fermata "${name}" salvata in realtime.`, "success");
+  if (firebaseReady && db) {
+    try { await db.collection("fermate").doc(id).set(newStop); } catch (err) { handleFirestoreError(err, "addStop"); }
+  }
+  if (rtdb) {
+    try { await rtdb.ref(`scuolabus/fermate/${id}`).set(newStop); } catch (_) {}
+  }
+}
+
+function renderComuneViews() {
+  if (!state.comuneUnlocked) return;
+  syncAdminPinUI();
+  syncDriverPinUI();
+  updateComuneMapAndStats();
+
+  const altBox = document.getElementById("comune-alt-stops-box");
+  const altList = document.getElementById("comune-alt-stops-list");
+  const variations = state.students.filter((s) => Boolean(s.altStopId));
+  if (altBox && altList) {
+    if (variations.length === 0) {
+      altBox.classList.add("hidden");
+      altList.innerHTML = "";
+    } else {
+      altBox.classList.remove("hidden");
+      altList.innerHTML = variations.map((st) => {
+        const orig = getStopById(st.defaultStopId);
+        const dest = getStopById(st.altStopId);
+        return `<div class="bg-white border border-amber-200 rounded-lg px-3 py-2">
+          <strong>${st.code} – ${st.name}</strong>: da <em>${orig ? orig.name : "-"}</em> a <strong>${dest ? dest.name : "-"}</strong>${st.altNote ? ` (${st.altNote})` : ""}
+        </div>`;
+      }).join("");
+    }
+  }
+
+  const printArea = document.getElementById("print-area");
+  if (!printArea) return;
+  printArea.innerHTML = "";
+  state.students.forEach((st) => {
+    const stop = getStopById(st.defaultStopId);
+    const card = document.createElement("div");
+    card.className = "qr-card border border-slate-200 rounded-xl p-4 flex items-center justify-between gap-3 bg-slate-50/50";
+    const qrVal = getStudentQrPayload(st);
+    const pinVal = getStudentParentPin(st);
+    card.innerHTML = `
+      <div class="space-y-1 min-w-0">
+        <div class="flex items-center gap-1.5 flex-wrap">
+          <span class="inline-block text-[11px] font-mono font-bold bg-amber-100 text-amber-900 px-2 py-0.5 rounded">${st.code}</span>
+          <span class="inline-block text-[10px] font-mono bg-emerald-100 text-emerald-950 font-bold px-1.5 py-0.5 rounded">PIN: ${pinVal}</span>
+          <span class="inline-block text-[10px] font-mono bg-slate-100 text-slate-700 px-1.5 py-0.5 rounded truncate">${qrVal}</span>
+        </div>
+        <div class="font-bold text-slate-900 text-sm truncate">${st.name}</div>
+        <div class="text-xs text-slate-500 truncate">${st.school || ""}</div>
+        <div class="text-xs text-slate-600 truncate">Fermata: ${stop ? stop.name : "-"}</div>
+        <div class="flex items-center gap-2.5 flex-wrap pt-0.5">
+          <button type="button" onclick="regenerateStudentQR('${st.code}')" class="text-[11px] font-semibold text-amber-900 hover:underline">🎲 Nuovo QR</button>
+          <button type="button" onclick="editStudentPinManually('${st.code}')" class="text-[11px] font-semibold text-blue-800 hover:underline">✏️ Modifica PIN</button>
+          <button type="button" onclick="regenerateStudentPin('${st.code}')" class="text-[11px] font-semibold text-emerald-900 hover:underline">🔑 Genera PIN</button>
+        </div>
+      </div>
+      <div id="qr-card-${st.code}" class="bg-white p-1.5 rounded-lg border border-slate-200 shrink-0"></div>
+    `;
+    printArea.appendChild(card);
+    const qrTarget = card.querySelector(`#qr-card-${st.code}`);
+    if (qrTarget && typeof QRCode !== "undefined") {
+      new QRCode(qrTarget, { text: qrVal, width: 76, height: 76, correctLevel: QRCode.CorrectLevel.M });
+    }
+  });
+}
+
+function exportProjectBackupJSON() {
+  const payload = { exportedAt: new Date().toISOString(), comune: "Marano Equo", corsa: state.corsa, bus: state.bus, stops: state.stops, students: state.students };
+  const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = `scuolabus-marano-equo-${new Date().toISOString().slice(0, 10)}.json`;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  URL.revokeObjectURL(url);
+}
+
+async function resetLocalCache() {
+  if (!confirm("Svuotare eventuali dati residui del browser e riallineare con Firebase Realtime?")) return;
+  try {
+    localStorage.removeItem(LOCAL_STORAGE_KEY);
+    localStorage.removeItem(RUN_MEMORY_STORAGE_KEY);
+    localStorage.removeItem(RIDE_PERSISTENCE_KEY);
+    localStorage.removeItem(ADMIN_PIN_STORAGE_KEY);
+    localStorage.removeItem(DRIVER_PIN_STORAGE_KEY);
+  } catch (_) {}
+  await ensureFirebaseAlive(true);
+  if (firebaseReady && db) await seedFirestoreIfEmpty();
+  renderAll();
+  updateMapAndETA();
+}
+
+function renderAll() {
+  renderCorsaBanner();
+  renderStopSelects();
+  renderParentDashboard();
+  renderDriverGpsStatus();
+  renderDriverViews();
+  renderComuneViews();
+}
+
+async function requestRideWakeLock() {
+  if (!isRideActiveSession() || document.hidden) return;
+  try {
+    if ("wakeLock" in navigator && navigator.wakeLock && typeof navigator.wakeLock.request === "function") {
+      if (!rideWakeLock || rideWakeLock.released) {
+        rideWakeLock = await navigator.wakeLock.request("screen");
+      }
+    }
+  } catch (_) {}
+}
+
+async function emitRideHeartbeat() {
+  if (!isRideActiveSession()) return;
+  saveLocalFallback();
+  saveRideSessionSnapshot();
+  await requestRideWakeLock();
+  await ensureFirebaseAlive(false);
+  if (rtdb) {
+    try {
+      await rtdb.ref("scuolabus/corsaHeartbeat").set({
+        corsaAttiva: state.corsa,
+        statoCorsa: state.corsaStato || "in_corso",
+        busMode: state.bus?.mode || "off",
+        lat: Number(state.bus?.lat ?? 41.9942),
+        lng: Number(state.bus?.lng ?? 13.0165),
+        heartbeatAt: new Date().toISOString()
+      });
+    } catch (_) {}
+  }
+}
+
+
+/* -------------------- FUNZIONI AMPLIATE (V3_14 & MIT APP INVENTOR BRIDGE) -------------------- */
+function getEffectiveFirebaseConfig() {
+  try {
+    const raw = localStorage.getItem(FB_CUSTOM_CFG_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (parsed && parsed.apiKey && parsed.projectId) {
+        return {
+          apiKey: parsed.apiKey.trim(),
+          authDomain: (parsed.authDomain || `${parsed.projectId}.firebaseapp.com`).trim(),
+          databaseURL: (parsed.databaseURL || `https://${parsed.projectId}-default-rtdb.europe-west1.firebasedatabase.app`).trim(),
+          projectId: parsed.projectId.trim(),
+          storageBucket: (parsed.storageBucket || `${parsed.projectId}.firebasestorage.app`).trim(),
+          messagingSenderId: (parsed.messagingSenderId || "").trim(),
+          appId: (parsed.appId || "").trim()
+        };
+      }
+    }
+  } catch (_) {}
+  return FIREBASE_CONFIG;
+}
+
+async function seedRtdbIfEmpty() {
+  if (!rtdb) return;
+  try {
+    ensureRandomQrCodesForAllStudents(false);
+    ensureParentPinsForAllStudents(false);
+    const corsaSnap = await rtdb.ref("scuolabus/corsa").once("value");
+    if (!corsaSnap.exists()) {
+      await rtdb.ref("scuolabus/corsa").set({
+        corsaAttiva: state.corsa,
+        statoCorsa: state.corsaStato || "in_corso",
+        terminataAt: state.corsaTerminataAt || null,
+        updatedAt: new Date().toISOString()
+      });
+    }
+    const busSnap = await rtdb.ref("scuolabus/busLive").once("value");
+    if (!busSnap.exists()) {
+      await rtdb.ref("scuolabus/busLive").set({
+        lat: state.bus.lat,
+        lng: state.bus.lng,
+        mode: state.bus.mode || "off",
+        updatedAt: new Date().toISOString()
+      });
+    }
+    const stopsSnap = await rtdb.ref("scuolabus/fermate").once("value");
+    if (!stopsSnap.exists()) {
+      const stopsMap = {};
+      state.stops.forEach((st) => {
+        stopsMap[st.id] = { id: st.id, name: st.name, lat: st.lat, lng: st.lng, time: st.time };
+      });
+      await rtdb.ref("scuolabus/fermate").set(stopsMap);
+    }
+    const studentsSnap = await rtdb.ref("scuolabus/alunni").once("value");
+    if (!studentsSnap.exists()) {
+      const studentsMap = {};
+      state.students.forEach((s) => {
+        studentsMap[s.code] = s;
+      });
+      await rtdb.ref("scuolabus/alunni").set(studentsMap);
+    }
+  } catch (_) {}
+}
+
+function startFirebaseKeepAlive() {
+  if (fbKeepAliveInterval) clearInterval(fbKeepAliveInterval);
+  fbKeepAliveInterval = setInterval(() => {
+    if (navigator.onLine !== false) {
+      ensureFirebaseAlive();
+    }
+  }, 15000);
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden && navigator.onLine !== false) {
+      ensureFirebaseAlive();
+    }
+  });
+  window.addEventListener("online", () => ensureFirebaseAlive());
+  window.addEventListener("focus", () => {
+    if (navigator.onLine !== false) {
+      ensureFirebaseAlive();
+    }
+  });
+}
+
+function normalizePhoneDigits(val) { return String(val || "").replace(/\D+/g, ""); }
+
+function renderParentDropdown() { /* Accesso riservato per singolo codice tessera: nessun elenco pubblico di altri alunni */ }
+
+function selectStudentFromDropdown(code) { if (code) loginParent(code); }
+
+function findNearestKnownStreet(lat, lng) {
+  if (!Array.isArray(MARANO_KNOWN_STREETS) || !MARANO_KNOWN_STREETS.length) return null;
+  let best = null;
+  let bestMeters = Infinity;
+  MARANO_KNOWN_STREETS.forEach((st) => {
+    const dMeters = Math.round(haversineKm(lat, lng, st.lat, st.lng) * 1000);
+    if (dMeters < bestMeters) {
+      bestMeters = dMeters;
+      best = st;
+    }
+  });
+  return best ? { street: best.label, meters: bestMeters } : null;
+}
+
+function buildSimWaypoints() {
+  const baseStops = state.stops.length >= 2
+    ? state.stops.map((s) => ({ lat: Number(s.lat), lng: Number(s.lng) })).filter((p) => !Number.isNaN(p.lat) && !Number.isNaN(p.lng))
+    : [];
+  const rawPoints = baseStops.length >= 2
+    ? baseStops
+    : [
+        { lat: 41.9942, lng: 13.0165 },
+        { lat: 41.9958, lng: 13.0148 },
+        { lat: 41.9974, lng: 13.0192 },
+        { lat: 41.9931, lng: 13.0184 }
+      ];
+  const dense = [];
+  const stepsPerSegment = 4;
+  for (let i = 0; i < rawPoints.length; i++) {
+    const a = rawPoints[i];
+    const b = rawPoints[(i + 1) % rawPoints.length];
+    for (let step = 0; step < stepsPerSegment; step++) {
+      const t = step / stepsPerSegment;
+      dense.push({
+        lat: Number((a.lat + (b.lat - a.lat) * t).toFixed(6)),
+        lng: Number((a.lng + (b.lng - a.lng) * t).toFixed(6))
+      });
+    }
+  }
+  return dense.length ? dense : rawPoints;
+}
+
+async function ensureCameraPermissionBeforeScan() {
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+    return { ok: false, reason: "unsupported" };
+  }
+  if (navigator.permissions && typeof navigator.permissions.query === "function") {
+    try {
+      const status = await navigator.permissions.query({ name: "camera" });
+      if (status && status.state === "denied") {
+        return { ok: false, reason: "denied" };
+      }
+    } catch (_) {}
+  }
+  try {
+    const permStream = await navigator.mediaDevices.getUserMedia({
+      video: { facingMode: { ideal: "environment" } },
+      audio: false
+    });
+    if (permStream) {
+      permStream.getTracks().forEach((tr) => tr.stop());
+      return { ok: true, reason: "granted" };
+    }
+  } catch (err) {
+    const errName = String(err?.name || "").toLowerCase();
+    if (errName.includes("notallowed") || errName.includes("permission")) {
+      return { ok: false, reason: "denied" };
+    }
+    return { ok: false, reason: "error", detail: err?.message || "" };
+  }
+  return { ok: false, reason: "unknown" };
+}
+
+async function maybeAutoStartCameraOnDriverOpen() {
+  if (scannerActive || autoCameraStartedForSession) return;
+  const autistaPanel = document.getElementById("autista-panel");
+  if (!state.autistaUnlocked || !autistaPanel || autistaPanel.classList.contains("hidden")) {
+    return;
+  }
+  if (navigator.permissions && typeof navigator.permissions.query === "function") {
+    try {
+      const status = await navigator.permissions.query({ name: "camera" });
+      if (status && status.state === "denied") {
+        return;
+      }
+    } catch (_) {}
+  }
+  autoCameraStartedForSession = true;
+  await toggleQRScanner();
+  if (!scannerActive) {
+    setScanFeedbackMsg("Fotocamera non avviata in automatico: tocca '📷 Apri Fotocamera' per autorizzare l'accesso.", "warn");
+  }
+}
+
+function clearPhoneQrLoop() {
+  if (phoneQrDecodeInterval) {
+    clearInterval(phoneQrDecodeInterval);
+    phoneQrDecodeInterval = null;
+  }
+  phoneBarcodeDetector = null;
+  phoneQrCanvas = null;
+}
+
+async function decodeQrFromVideoFrame(videoEl) {
+  if (!videoEl || videoEl.readyState < 2 || videoEl.videoWidth <= 0 || videoEl.videoHeight <= 0) {
+    return null;
+  }
+  if ("BarcodeDetector" in window) {
+    try {
+      if (!phoneBarcodeDetector) {
+        phoneBarcodeDetector = new BarcodeDetector({ formats: ["qr_code"] });
+      }
+      const detected = await phoneBarcodeDetector.detect(videoEl);
+      if (Array.isArray(detected) && detected.length > 0 && detected[0].rawValue) {
+        return detected[0].rawValue;
+      }
+    } catch (_) {}
+  }
+  if (typeof Html5Qrcode !== "undefined") {
+    try {
+      if (!phoneQrCanvas) {
+        phoneQrCanvas = document.createElement("canvas");
+      }
+      const w = videoEl.videoWidth;
+      const h = videoEl.videoHeight;
+      phoneQrCanvas.width = w;
+      phoneQrCanvas.height = h;
+      const ctx = phoneQrCanvas.getContext("2d", { willReadFrequently: true });
+      if (!ctx) return null;
+      ctx.drawImage(videoEl, 0, 0, w, h);
+      const dataUrl = phoneQrCanvas.toDataURL("image/png");
+      const blobResp = await fetch(dataUrl);
+      const blob = await blobResp.blob();
+      const file = new File([blob], "frame.png", { type: "image/png" });
+      if (typeof html5QrScanner?.scanFileV2 === "function") {
+        const res = await html5QrScanner.scanFileV2(file, false);
+        if (res && res.decodedText) return res.decodedText;
+      } else if (typeof Html5Qrcode.scanFile === "function") {
+        const res = await Html5Qrcode.scanFile(file, false);
+        if (res) return res;
+      }
+    } catch (_) {}
+  }
+  return null;
+}
+
+function startPhoneVideoQrLoop(videoEl, onSuccess) {
+  clearPhoneQrLoop();
+  let busy = false;
+  phoneQrDecodeInterval = setInterval(async () => {
+    if (busy || !scannerActive || !videoEl) return;
+    busy = true;
+    try {
+      const code = await decodeQrFromVideoFrame(videoEl);
+      if (code) {
+        await onSuccess(code);
+      }
+    } catch (_) {}
+    finally {
+      busy = false;
+    }
+  }, 350);
+}
+
+async function requestCameraStreamFallback() {
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+    return null;
+  }
+  const constraintsList = [
+    { video: { facingMode: { exact: "environment" }, width: { ideal: 1280 }, height: { ideal: 720 } }, audio: false },
+    { video: { facingMode: { ideal: "environment" }, width: { ideal: 1280 }, height: { ideal: 720 } }, audio: false },
+    { video: { facingMode: { ideal: "environment" } }, audio: false },
+    { video: { facingMode: { ideal: "user" } }, audio: false },
+    { video: true, audio: false }
+  ];
+  for (const c of constraintsList) {
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia(c);
+      if (stream) return stream;
+    } catch (_) {}
+  }
+  return null;
+}
+
+async function startHtml5QrcodeWithFallback(scanner, onSuccess) {
+  const qrConfig = {
+    fps: 15,
+    qrbox: (viewfinderWidth, viewfinderHeight) => {
+      const minEdge = Math.min(viewfinderWidth || 280, viewfinderHeight || 280);
+      const boxSize = Math.max(180, Math.min(280, Math.floor(minEdge * 0.72)));
+      return { width: boxSize, height: boxSize };
+    },
+    aspectRatio: 1.3333333
+  };
+  const targets = [
+    { facingMode: "environment" },
+    { facingMode: "user" }
+  ];
+  for (const t of targets) {
+    try {
+      await scanner.start(t, qrConfig, onSuccess, () => {});
+      return true;
+    } catch (_) {}
+  }
+  if (typeof Html5Qrcode.getCameras === "function") {
+    try {
+      const cameras = await Html5Qrcode.getCameras();
+      if (Array.isArray(cameras) && cameras.length > 0) {
+        const rearCam = cameras.find((cam) => /back|rear|environment|posteriore|0$/i.test(cam.label || "")) || cameras[cameras.length - 1] || cameras[0];
+        await scanner.start(rearCam.id, qrConfig, onSuccess, () => {});
+        return true;
+      }
+    } catch (_) {}
+  }
+  return false;
+}
+
+function renderDriverAltStops() { const box = document.getElementById("driver-alt-stops-box"); const countBadge = document.getElementById("alt-stops-count"); const listEl = document.getElementById("driver-alt-stops-list"); if (!box || !countBadge || !listEl) return; const variations = state.students.filter((s) => Boolean(s.altStopId)); countBadge.textContent = `${variations.length} ${variations.length === 1 ? "variazione" : "variazioni"}`; if (variations.length === 0) { box.classList.add("hidden"); listEl.innerHTML = ""; return; } box.classList.remove("hidden"); listEl.innerHTML = variations .map((st) => { const origStop = getStopById(st.defaultStopId); const newStop = getStopById(st.altStopId); return ` <div class="bg-white border border-amber-300 rounded-xl p-3 text-xs space-y-1">
+<div class="font-bold text-slate-900">${st.code} – ${st.name}</div>
+<div class="text-slate-500">Abituale: ${origStop ? origStop.name : "-"}</div>
+<div class="font-bold text-amber-900">Nuova discesa: ${newStop ? newStop.name + " (" + newStop.time + ")" : "-"}</div> ${st.altNote ? `<div class="italic text-slate-600">"${st.altNote}"</div>` : ""} </div> `; }) .join(""); }
+
+function renderMissingStudents() { const box = document.getElementById("missing-box"); const countEl = document.getElementById("missing-count"); const listEl = document.getElementById("missing-list"); if (!box || !countEl || !listEl) return; const isRitorno = state.corsa === "ritorno"; const missing = isRitorno ? state.students.filter((s) => s.status !== "a_bordo") : []; box.classList.toggle("hidden", !isRitorno); countEl.textContent = `${missing.length} mancanti`; if (!isRitorno) { listEl.innerHTML = ""; return; } if (missing.length === 0) { listEl.innerHTML = `<div class="col-span-full text-xs font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-xl p-3">Tutti gli alunni previsti per il ritorno risultano a bordo.</div>`; return; } listEl.innerHTML = missing .map((st) => { const stop = getStopById(st.altStopId || st.defaultStopId); return ` <div class="bg-white border border-rose-200 rounded-xl p-3 flex items-center justify-between gap-2">
+<div>
+<div class="text-xs font-mono font-bold text-rose-700">${st.code}</div>
+<div class="text-sm font-bold text-slate-900">${st.name}</div>
+<div class="text-xs text-slate-500">${stop ? stop.name : "Fermata N/D"}${st.phone ? " · Tel: " + st.phone : ""}</div>
+</div>
+<button onclick="setStudentStatus('${st.code}', 'a_bordo')" class="bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold px-3 py-1.5 rounded-lg shrink-0"> A Bordo </button>
+</div> `; }) .join(""); }
+
+function renderDriverStudentsTable() { const tbody = document.getElementById("driver-students-table"); if (!tbody) return; tbody.innerHTML = state.students .map((st) => { const effectiveStop = getStopById(st.altStopId || st.defaultStopId); const isAlt = Boolean(st.altStopId); let badgeHtml = `<span class="px-2.5 py-1 rounded-full text-xs font-semibold bg-amber-100 text-amber-800">In attesa</span>`; if (st.status === "a_bordo") { badgeHtml = `<span class="px-2.5 py-1 rounded-full text-xs font-semibold bg-emerald-100 text-emerald-800">A bordo</span>`; } else if (st.status === "sceso") { badgeHtml = `<span class="px-2.5 py-1 rounded-full text-xs font-semibold bg-blue-100 text-blue-800">Sceso</span>`; } return ` <tr>
+<td class="py-2.5 px-3 font-mono text-xs font-bold text-slate-700">${st.code}</td>
+<td class="py-2.5 px-3 font-semibold text-slate-900">${st.name}</td>
+<td class="py-2.5 px-3 text-xs"> ${effectiveStop ? effectiveStop.name : "-"} ${isAlt ? `<span class="ml-1 px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 font-bold">VAR</span>` : ""} </td>
+<td class="py-2.5 px-3">${badgeHtml}</td>
+<td class="py-2.5 px-3 text-right space-x-1 whitespace-nowrap">
+<button onclick="autoBoardStudentByQR('${st.code}')" class="px-2.5 py-1 rounded-lg text-xs font-semibold bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200"> Sali </button>
+<button onclick="setStudentStatus('${st.code}', 'sceso')" class="px-2.5 py-1 rounded-lg text-xs font-semibold bg-blue-50 hover:bg-blue-100 text-blue-800 border border-blue-200"> Scendi </button>
+<button onclick="setStudentStatus('${st.code}', 'in_attesa')" class="px-2.5 py-1 rounded-lg text-xs font-semibold bg-slate-50 hover:bg-slate-100 text-slate-700 border border-slate-200"> Reset </button>
+</td>
+</tr> `; }) .join(""); }
+
+function sanitizeDriverPin(val) {
+  const digits = String(val || "").replace(/\D+/g, "").slice(0, 8);
+  return digits.length >= 4 ? digits : null;
+}
+
+function startDriverPinListeners() {, () => {});
+  }
+
+function startAdminPinListeners() {, () => {});
+  }
+
+async function resetAdminPinEverywhere() {
+  COMUNE_PIN = "";
+  try {
+    localStorage.removeItem(ADMIN_PIN_STORAGE_KEY);
+  } catch (_) {}
+  if (firebaseReady && db) {
+    try {
+      await db.collection("config").doc("comune").set({ pin: "", updatedAt: new Date().toISOString() }, { merge: true });
+    } catch (_) {}
+  }
+  if (rtdb) {
+    try {
+      await rtdb.ref("scuolabus/config/adminPin").remove();
+    } catch (_) {}
+  }
+}
+
+// Supporto ponte bidirezionale per MIT App Inventor (WebView)
+window.MittAppBridge = {
+  setRole: function(r) { switchRole(r); return state.role; },
+  loginParent: function(code, pin) {
+    const cEl = document.getElementById("parent-code-input");
+    const pEl = document.getElementById("parent-pin-input");
+    if (cEl && code) cEl.value = code;
+    if (pEl && pin) pEl.value = pin;
+    loginParent(code);
+    return state.selectedStudentCode;
+  },
+  getStateSummary: function() {
+    return {
+      role: state.role,
+      corsa: state.corsa,
+      corsaStato: state.corsaStato,
+      bus: state.bus,
+      street: currentBusStreetLabel,
+      studentsCount: state.students.length,
+      stopsCount: state.stops.length
+    };
+  },
+  syncNow: function() { forceConnectRealtimeNow("mittapp"); }
+};
+
+
+function startBackgroundLoops() {
+  injectQuickReconnectButton();
+  restoreRideSessionSnapshot();
+  if (getGpsAlwaysOnLock()) {
+    state.bus = { ...state.bus, mode: "gps" };
+    startInternalGeolocationWatcher();
+  }
+  ensureRandomQrCodesForAllStudents(false);
+  ensureParentPinsForAllStudents(false);
+  renderAll();
+  switchRole(state.role || "genitori");
+
+  if (!firebaseReady) initFirebase(true);
+  if (firebaseReady && db) seedFirestoreIfEmpty();
+  forceConnectRealtimeNow("boot");
+
+  if (fbKeepAliveInterval) clearInterval(fbKeepAliveInterval);
+  fbKeepAliveInterval = setInterval(() => {
+    if (navigator.onLine !== false) ensureFirebaseAlive(false);
+  }, 10000);
+
+  if (connectionForceTimer) clearInterval(connectionForceTimer);
+  connectionForceTimer = setInterval(() => {
+    forceConnectRealtimeNow("interval");
+  }, 5000);
+
+  if (rideHeartbeatTimer) clearInterval(rideHeartbeatTimer);
+  rideHeartbeatTimer = setInterval(() => {
+    emitRideHeartbeat();
+  }, 6000);
+
+  window.addEventListener("online", () => forceConnectRealtimeNow("online"));
+  window.addEventListener("focus", () => forceConnectRealtimeNow("focus"));
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden) {
+      restoreRideSessionSnapshot();
+      requestRideWakeLock();
+      forceConnectRealtimeNow("visible");
+    }
+  });
+  window.addEventListener("pagehide", () => {
+    saveLocalFallback();
+    saveRideSessionSnapshot();
+  });
+}
+
+if (document.readyState === "loading") {
+  document.addEventListener("DOMContentLoaded", startBackgroundLoops);
+} else {
+  startBackgroundLoops();
+}
+</script>
+</body>
+</html>
